@@ -162,12 +162,14 @@ enum WatchVibration {
         let parts = segments(t)
         playing += 1
         let run = playing
+        let start = DispatchTime.now()
         switch m {
         case .exact:
             // Each part on its own, at its moment and strength, so a slide's strength follows
-            // the finger. A newer touch cuts off what's left of this one.
+            // the finger: on for as long as the finger was down, off while it was lifted. A
+            // newer touch cuts off what's left of this one.
             for part in parts {
-                DispatchQueue.main.asyncAfter(deadline: .now() + part.at) {
+                DispatchQueue.main.asyncAfter(deadline: start + part.at) {
                     guard run == playing else { return }
                     stopSound?(vibrateID)
                     playWithVibration?(vibrateID, nil, ["VibePattern": [true, part.ms] as [Any],
@@ -176,13 +178,20 @@ enum WatchVibration {
             }
             return true
         case .buzz:
-            // The system vibration is a fixed ~0.4 s buzz, so only the start of each press.
-            var last = -1.0
-            for part in parts where part.at - last >= 0.42 {
-                last = part.at
-                DispatchQueue.main.asyncAfter(deadline: .now() + part.at) {
+            // The system vibration is a fixed ~0.4 s buzz: started as each press starts and
+            // stopped as it ends, so every tap is its own buzz (a long press restarts it).
+            for press in presses(parts) {
+                var at = press.at
+                while at < press.end {
+                    DispatchQueue.main.asyncAfter(deadline: start + at) {
+                        guard run == playing else { return }
+                        playSound?(vibrateID)
+                    }
+                    at += 0.38
+                }
+                DispatchQueue.main.asyncAfter(deadline: start + press.end) {
                     guard run == playing else { return }
-                    playSound?(vibrateID)
+                    stopSound?(vibrateID)
                 }
             }
             return true
@@ -190,6 +199,20 @@ enum WatchVibration {
             WatchHaptics.playAppleTaps(t)
             return false
         }
+    }
+
+    /// Back-to-back parts (a slide) joined into presses: when each starts and ends (s).
+    static func presses(_ parts: [(at: Double, ms: Int, intensity: Double)]) -> [(at: Double, end: Double)] {
+        var out: [(at: Double, end: Double)] = []
+        for part in parts {
+            let end = part.at + Double(part.ms) / 1000
+            if let last = out.last, part.at <= last.end + 0.001 {
+                out[out.count - 1].end = max(last.end, end)
+            } else {
+                out.append((at: part.at, end: end))
+            }
+        }
+        return out
     }
 
     /// Bumped by every play, so an older touch's remaining parts stop.

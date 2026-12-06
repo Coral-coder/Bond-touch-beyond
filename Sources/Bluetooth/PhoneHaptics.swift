@@ -19,9 +19,11 @@ final class PhoneHaptics {
 
     private var canPlay: Bool { UIApplication.shared.applicationState == .active }
 
-    /// Replays a touch's rhythm. Generation 2 (on/off milliseconds): each press is a buzz of
-    /// its length. Generation 3 (50 ms bar samples): finger contact buzzes, getting sharper
-    /// toward the end of the bar, so a slide feels like it moves; two fingers feel stronger.
+    /// Replays a touch one to one with the finger that made it: buzzing while the finger was
+    /// down, still while it was lifted. Generation 2 (on/off milliseconds): each press is a
+    /// buzz of its length. Generation 3 (50 ms bar samples): each press is a buzz for as long
+    /// as the finger stayed down, getting sharper toward the end of the bar, so a slide feels
+    /// like it moves; two fingers feel stronger.
     func play(_ touch: TouchMessage) {
         play(touch.generation == 3 ? Self.events(samples: touch.pattern) : Self.events(onOff: touch.pattern))
     }
@@ -98,24 +100,53 @@ final class PhoneHaptics {
         var t = 0.0
         for (i, ms) in pattern.enumerated() {
             let d = Double(max(ms, 0)) / 1000
-            if i % 2 == 0, d > 0 { events.append(buzz(at: t, duration: max(d, 0.04), intensity: 1, sharpness: 0.4)) }
+            if i % 2 == 0, d > 0 {
+                events.append(knock(at: t, intensity: 1, sharpness: 0.5))
+                events.append(buzz(at: t, duration: max(d, 0.04), intensity: 1, sharpness: 0.4))
+            }
             t += d
             if t > 10 { break }
         }
         return events
     }
 
+    /// One to one with the finger: each press is one buzz that starts as the finger lands
+    /// (with a crisp knock, so quick taps stay separate) and stops as it lifts, and a lift is
+    /// silence. While the finger slides, the buzz changes with it.
     private static func events(samples: [Int]) -> [CHHapticEvent] {
         let slot = Double(TouchPattern.sampleMs) / 1000
-        var events: [CHHapticEvent] = []
-        for (i, sample) in samples.prefix(TouchPattern.maxSamples).enumerated() where sample != TouchPattern.none {
+        let all = Array(samples.prefix(TouchPattern.maxSamples))
+        func feel(_ sample: Int) -> (intensity: Float, sharpness: Float)? {
             let fingers = TouchPattern.fingers(in: sample)
-            guard !fingers.isEmpty else { continue }
+            guard !fingers.isEmpty else { return nil }
             let position = Double(fingers.reduce(0, +)) / Double(fingers.count) / Double(TouchPattern.positions - 1)
-            events.append(buzz(at: Double(i) * slot, duration: slot,
-                               intensity: fingers.count > 1 ? 1.0 : 0.8, sharpness: Float(0.15 + 0.7 * position)))
+            return (fingers.count > 1 ? 1.0 : Float(0.75 + 0.25 * position), Float(0.15 + 0.7 * position))
+        }
+        var events: [CHHapticEvent] = []
+        var i = 0
+        while i < all.count {
+            guard let first = feel(all[i]) else { i += 1; continue }
+            // The press starts here.
+            events.append(knock(at: Double(i) * slot, intensity: first.intensity, sharpness: max(first.sharpness, 0.5)))
+            var j = i
+            while j < all.count, let f = feel(all[j]) {
+                // A stretch of the press where the finger stays put is one continuous buzz.
+                var k = j + 1
+                while k < all.count, let g = feel(all[k]), g == f { k += 1 }
+                events.append(buzz(at: Double(j) * slot, duration: Double(k - j) * slot,
+                                   intensity: f.intensity, sharpness: f.sharpness))
+                j = k
+            }
+            i = j
         }
         return events
+    }
+
+    private static func knock(at time: Double, intensity: Float, sharpness: Float) -> CHHapticEvent {
+        CHHapticEvent(eventType: .hapticTransient,
+                      parameters: [CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
+                                   CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness)],
+                      relativeTime: time)
     }
 
     private static func buzz(at time: Double, duration: Double, intensity: Float, sharpness: Float) -> CHHapticEvent {
@@ -174,17 +205,60 @@ final class PhoneHaptics {
     private func play(_ events: [CHHapticEvent]) {
         guard canPlay, !events.isEmpty else { return }
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics, let engine = startedEngine() else {
-            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)   // no Core Haptics: one plain buzz
+            Self.playRhythm(events)   // no Core Haptics: the same rhythm on the system vibration
             return
         }
         do {
-            let pattern = try CHHapticPattern(events: events, parameters: [])
-            try player?.stop(atTime: CHHapticTimeImmediate)
-            player = try engine.makePlayer(with: pattern)
-            try player?.start(atTime: CHHapticTimeImmediate)
+            try start(events, on: engine)
         } catch {
-            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            // Usually the engine had stopped (it shuts down when idle, or the system reset it):
+            // start it again and play once more, rather than one buzz for the whole touch.
+            player = nil
+            do {
+                try engine.start()
+                try start(events, on: engine)
+            } catch {
+                Self.playRhythm(events)
+            }
         }
+    }
+
+    private func start(_ events: [CHHapticEvent], on engine: CHHapticEngine) throws {
+        let pattern = try CHHapticPattern(events: events, parameters: [])
+        // Whatever was playing stops; if it can't (its engine already stopped), it's silent anyway.
+        try? player?.stop(atTime: CHHapticTimeImmediate)
+        player = try engine.makePlayer(with: pattern)
+        try player?.start(atTime: CHHapticTimeImmediate)
+    }
+
+    /// The events' rhythm (when each buzz is on and off) on the system vibration, in one go —
+    /// the fallback when Core Haptics can't play it. One plain buzz only if even that is missing.
+    private static func playRhythm(_ events: [CHHapticEvent]) {
+        var spans = events.filter { $0.type == .hapticContinuous }
+            .map { (start: $0.relativeTime, end: $0.relativeTime + $0.duration) }
+            .sorted { $0.start < $1.start }
+        if spans.isEmpty { spans = events.map { (start: $0.relativeTime, end: $0.relativeTime + 0.05) } }
+        guard let vibrate = playWithVibration, !spans.isEmpty else {
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            return
+        }
+        // Back-to-back spans (a slide) are one press.
+        var merged: [(start: Double, end: Double)] = []
+        for s in spans {
+            if let last = merged.last, s.start <= last.end + 0.001 {
+                merged[merged.count - 1].end = max(last.end, s.end)
+            } else {
+                merged.append(s)
+            }
+        }
+        var vibe: [Any] = []
+        var t = merged[0].start
+        for s in merged {
+            if s.start > t { vibe += [false, Int(((s.start - t) * 1000).rounded())] }
+            vibe += [true, max(Int(((s.end - s.start) * 1000).rounded()), 40)]
+            t = s.end
+        }
+        vibrate(kSystemSoundID_Vibrate, nil, ["VibePattern": vibe, "Intensity": 1.0] as NSDictionary)
     }
 
     private func startedEngine() -> CHHapticEngine? {
