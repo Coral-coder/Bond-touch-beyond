@@ -31,6 +31,9 @@ final class TouchBarRecorder: ObservableObject {
     private var events: [TouchPattern.BarEvent] = []
     private var current: [Int] = []
     private var started: TimeInterval = 0
+    /// How many 50 ms steps `samples` was last worked out for (it can hold a few more, when a
+    /// quick tap needed its own sample).
+    private var sampledSteps = 0
     private var link: CADisplayLink?
     private let haptic = UIImpactFeedbackGenerator(style: .light)
     /// A crisp tick each time a finger crosses to another bar position, so a slide is felt
@@ -71,6 +74,7 @@ final class TouchBarRecorder: ObservableObject {
         events = []
         current = []
         samples = []
+        sampledSteps = 0
         started = time
         recording = true
         remaining = window
@@ -87,7 +91,10 @@ final class TouchBarRecorder: ObservableObject {
         let left = (max(0, window - elapsed) * 10).rounded(.up) / 10
         if left != remaining { remaining = left }
         let n = Int(elapsed * 1000) / TouchPattern.sampleMs
-        if n != samples.count { samples = TouchPattern.samples(from: events, duration: Double(n * TouchPattern.sampleMs) / 1000) }
+        if n != sampledSteps {
+            sampledSteps = n
+            samples = TouchPattern.samples(from: events, duration: Double(n * TouchPattern.sampleMs) / 1000)
+        }
     }
 
     /// Ends the window now and delivers the touch (if anything was touched).

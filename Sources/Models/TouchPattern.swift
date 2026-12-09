@@ -32,27 +32,55 @@ enum TouchPattern {
         let fingers: [Int]
     }
 
-    /// Turns finger changes into 50 ms samples. A slot gets the last finger position seen
-    /// during it, so a tap shorter than 50 ms still counts, and a slot with no contact is
-    /// "no finger". `duration` is how much of the window to sample (seconds).
+    /// Turns finger changes into 50 ms samples, one to one with the finger: every press gets
+    /// at least one "finger" sample (so a tap shorter than 50 ms still counts) and every lift
+    /// between two presses at least one "no finger" sample (so quick taps never merge into
+    /// one press). Press and lift edges are placed at the nearest 50 ms step, measured from the
+    /// start of the window, so the rhythm doesn't drift; while a finger is down the samples
+    /// follow where it is. `duration` is how much of the window to sample (seconds); a finger
+    /// still down at the end counts up to it.
     static func samples(from events: [BarEvent], duration: Double) -> [Int] {
         let slot = Double(sampleMs) / 1000
         let count = min(maxSamples, max(0, Int((duration / slot).rounded(.up))))
+        guard count > 0 else { return [] }
+
+        // The window as alternating runs of no contact and contact.
+        struct Run { var on: Bool; var start: Double; var end: Double; var changes: [BarEvent] }
+        var runs: [Run] = []
+        var run = Run(on: false, start: 0, end: 0, changes: [])
+        for e in events {
+            let t = min(max(e.t, 0), duration)
+            let on = !e.fingers.isEmpty
+            if on == run.on {
+                if on { run.changes.append(BarEvent(t: t, fingers: e.fingers)) }
+                continue
+            }
+            run.end = t
+            runs.append(run)
+            run = Run(on: on, start: t, end: t, changes: on ? [BarEvent(t: t, fingers: e.fingers)] : [])
+        }
+        run.end = max(run.start, duration)
+        runs.append(run)
+
         var out: [Int] = []
         out.reserveCapacity(count)
-        var state: [Int] = []
-        var i = 0
-        for n in 0..<count {
-            let end = Double(n + 1) * slot
-            var touched = state
-            while i < events.count, events[i].t < end {
-                state = events[i].fingers
-                if !state.isEmpty { touched = state }
-                i += 1
+        for (k, r) in runs.enumerated() {
+            guard out.count < maxSamples else { break }
+            let edge = Int((r.end / slot).rounded())
+            // A press, or a lift between two presses, always gets its own sample.
+            let between = !r.on && k > 0 && k < runs.count - 1
+            let n = max(edge - out.count, r.on || between ? 1 : 0)
+            for i in 0..<n {
+                guard out.count < maxSamples else { break }
+                guard r.on else { out.append(none); continue }
+                // Where the finger was at this sample's share of the press.
+                let at = r.start + (Double(i) + 0.5) / Double(n) * (r.end - r.start)
+                let fingers = r.changes.last { $0.t <= at }?.fingers ?? r.changes[0].fingers
+                out.append(sample(fingers))
             }
-            if !state.isEmpty { touched = state }
-            out.append(sample(touched))
         }
+        // The window's own length (a press that needed extra samples may run past it).
+        while out.count < count { out.append(none) }
         return out
     }
 
