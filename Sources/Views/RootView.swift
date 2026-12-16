@@ -43,6 +43,9 @@ struct RootView: View {
             AppBackground()
             content.modifier(DuoFullWidth(isDuo: sizeClass == .regular))
             DuoProbe(tag: "root", sizeClass: sizeClass)
+            #if DUO_SDK
+            if #available(iOS 27.1, *) { EdgeProbe() }
+            #endif
         }
         .modifier(ThemeFonts())
         .id(appStyle + paperInk + themeTints + "\(displayScale)")
@@ -298,3 +301,18 @@ private struct DuoProbe: View {
         .allowsHitTesting(false)
     }
 }
+
+#if DUO_SDK
+@available(iOS 27.1, *)
+private struct EdgeProbe: View {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    var body: some View {
+        GeometryReader { p in
+            Color.clear.onChange(of: edge, initial: true) { _, e in
+                print("DUOPROBE edge=\(String(describing: e)) occl=\(p.reservedRegions(kind: .occlusion).map(\.frame)) div=\(p.reservedRegions(kind: .division).map(\.frame)) safe=\(p.safeAreaInsets) size=\(p.size)")
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+#endif

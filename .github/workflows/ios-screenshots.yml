@@ -55,7 +55,9 @@ jobs:
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl io "$UDID" enumerate || true
+          xcrun simctl io "$UDID" enumerate | grep -E "Display class|Default (width|height)" || true
+          echo "----- simctl help -----"; xcrun simctl help 2>&1 | grep -iE "fold|hinge|pose|posture|state|display|lid|close" || true
+          xcrun simctl help io 2>&1 | head -60 || true
 
       - name: Build for the simulator
         run: |
