@@ -9,6 +9,7 @@ on:
     paths:
       - "project.yml"
       - "Sources/**"
+      - ".github/workflows/ios-build-check.yml"
 
 concurrency:
   group: ios-build-check-${{ github.ref }}
