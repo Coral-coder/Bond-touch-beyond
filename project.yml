@@ -99,6 +99,10 @@ targets:
         # No UIRequiresFullScreen: on iPhone Duo it makes the system scale or letterbox the app
         # instead of letting it fill the big screen.
         ITSAppUsesNonExemptEncryption: false
+        # No status bar anywhere in the app, on every iPhone (her ask). With view-controller-based
+        # appearance off, this holds on every screen, sheets and full-screen covers included.
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
         # CoreBluetooth usage strings are required or the app is rejected / crashes on first scan.
         NSBluetoothAlwaysUsageDescription: Constellation uses Bluetooth to talk to your bracelet and your Bond Heart pendant.
         NSBluetoothPeripheralUsageDescription: Constellation uses Bluetooth to talk to your bracelet and your Bond Heart pendant.

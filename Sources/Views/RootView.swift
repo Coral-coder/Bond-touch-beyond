@@ -93,7 +93,6 @@ struct RootView: View {
                                     set: { if !$0 { whatsNewSeenBuild = Self.build } })) {
             NavigationStack { WhatsNewView().screenBackground() }
         }
-        .modifier(DuoScreen(isDuo: sizeClass == .regular))
         // Opening or closing the Duo changes the width class, and with it which orientations
         // AppDelegate allows. Other iPhones stay compact in portrait, so this never fires there.
         .onChange(of: sizeClass) { _ in Self.refreshOrientations() }
@@ -232,15 +231,6 @@ private struct DemoScreen: View {
             }
             .screenBackground()
         }
-    }
-}
-
-/// iPhone Duo's open screen only: no clock or battery strip along the top (nothing in the app
-/// needs it). Every other iPhone gets the view untouched.
-private struct DuoScreen: ViewModifier {
-    let isDuo: Bool
-    func body(content: Content) -> some View {
-        if isDuo { content.statusBarHidden(true) } else { content }
     }
 }
 

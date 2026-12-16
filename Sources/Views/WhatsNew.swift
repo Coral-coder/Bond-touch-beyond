@@ -33,7 +33,7 @@ struct WhatsNewView: View {
     static let sections: [Section] = [
         Section(title: "Build 82", items: [
             Item(icon: "iphone", title: "Fits iPhone Duo",
-                 detail: "Your usual screens, now filling the Duo's big screen instead of sitting in a box. No status bar on the Duo."),
+                 detail: "Your usual screens, now filling the Duo's big screen instead of sitting in a box. The status bar is gone everywhere."),
         ]),
         Section(title: "Build 78", items: [
             Item(icon: "square.grid.3x3.fill", title: "Amber VFD theme",
