@@ -25,6 +25,8 @@ struct RootView: View {
     /// The side the system puts its own bars on here (iPhone Duo's cover screen and some poses
     /// of the big screen), or nil for a bar along the bottom as on every other iPhone.
     @State private var railEdge: HorizontalEdge?
+    /// Wide only on iPhone Duo's open screen (the app is portrait-only on every other iPhone).
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Bumped to start a tab's navigation afresh, so a tapped notification's screen opens from
     /// that tab's root rather than on top of whatever was open.
     @State private var stackReset = 0
@@ -93,6 +95,9 @@ struct RootView: View {
                                     set: { if !$0 { whatsNewSeenBuild = Self.build } })) {
             NavigationStack { WhatsNewView().screenBackground() }
         }
+        // On iPhone Duo (open, or the side-rail screens) the app has the whole screen: no
+        // clock or battery strip along the top. Nothing in the app needs it.
+        .statusBarHidden(sizeClass == .regular || railEdge != nil)
         .preferredColorScheme(Theme.colorScheme)
         .tint(Theme.accent)
         .onAppear { launchChecked = true }

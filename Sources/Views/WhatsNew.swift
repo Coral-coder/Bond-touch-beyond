@@ -33,7 +33,7 @@ struct WhatsNewView: View {
     static let sections: [Section] = [
         Section(title: "Build 80", items: [
             Item(icon: "rectangle.split.2x1.fill", title: "Made for iPhone Duo",
-                 detail: "Open, Home sits beside a touch pane with their latest touch and the ring to answer it. Propped up, it splits at the fold and glows in their colour. Closed, the tabs move to the side like the system's. Settings → Display size.", go: .displaySize),
+                 detail: "Open, Home sits beside a touch pane with their latest touch and the ring to answer it. Propped up, it splits at the fold and glows in their colour. Closed, the tabs move to the side like the system's. The status bar stays hidden on the Duo. Settings → Display size.", go: .displaySize),
         ]),
         Section(title: "Build 78", items: [
             Item(icon: "square.grid.3x3.fill", title: "Amber VFD theme",
