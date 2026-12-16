@@ -87,12 +87,17 @@ targets:
             CFBundleURLSchemes:
               - bondtouchbeyond
         # XcodeGen generates the Info.plist from these properties, so orientations must be
-        # declared here (iPhone-only → portrait is enough) or TestFlight rejects the upload.
+        # declared here or TestFlight rejects the upload. Without UIRequiresFullScreen, App
+        # Store validation wants all four listed (it rejected build 81 with portrait only).
+        # AppDelegate's supportedInterfaceOrientationsFor keeps every iPhone except the Duo's
+        # open screen in portrait, exactly as before.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # No UIRequiresFullScreen: on iPhone Duo it makes the system scale or letterbox the app
-        # instead of letting it fill the big screen. It only waived an iPad rule (validation
-        # 90474), and this app is iPhone only (TARGETED_DEVICE_FAMILY 1).
+        # instead of letting it fill the big screen.
         ITSAppUsesNonExemptEncryption: false
         # CoreBluetooth usage strings are required or the app is rejected / crashes on first scan.
         NSBluetoothAlwaysUsageDescription: Constellation uses Bluetooth to talk to your bracelet and your Bond Heart pendant.
