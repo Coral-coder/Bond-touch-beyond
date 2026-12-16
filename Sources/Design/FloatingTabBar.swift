@@ -55,17 +55,29 @@ struct FloatingTabBar: View {
             Button {
                 selection = tab
             } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: tab.icon).font(.system(size: Theme.s(19), weight: .semibold))
-                    Text(tab.title).font(Theme.font(10, .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                if vertical {
+                    // iPhone Duo's side rail only.
+                    VStack(spacing: 2) {
+                        Image(systemName: tab.icon).font(.system(size: Theme.s(19), weight: .semibold))
+                        Text(tab.title).font(Theme.font(10, .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .foregroundStyle(selection == tab ? Theme.title : Theme.subtitle.opacity(0.8))
+                    .frame(width: 60, height: 54)
+                    .background(Capsule().fill(selection == tab ? Theme.ink.opacity(0.16) : .clear))
+                    .contentShape(Rectangle())
+                } else {
+                    // The bottom bar every other iPhone has, unchanged.
+                    VStack(spacing: 2) {
+                        Image(systemName: tab.icon).font(.system(size: Theme.s(19), weight: .semibold))
+                        Text(tab.title).font(Theme.font(10, .bold))
+                    }
+                    .foregroundStyle(selection == tab ? Theme.title : Theme.subtitle.opacity(0.8))
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(Capsule().fill(selection == tab ? Theme.ink.opacity(0.16) : .clear))
+                    // The whole slot takes the tap, not just the icon and its label (a plain
+                    // button only hits what's drawn, so a smaller display size shrank the target).
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(selection == tab ? Theme.title : Theme.subtitle.opacity(0.8))
-                .frame(maxWidth: vertical ? nil : .infinity)
-                .frame(width: vertical ? 60 : nil, height: vertical ? 54 : 52)
-                .background(Capsule().fill(selection == tab ? Theme.ink.opacity(0.16) : .clear))
-                // The whole slot takes the tap, not just the icon and its label (a plain
-                // button only hits what's drawn, so a smaller display size shrank the target).
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selection == tab ? .isSelected : [])

@@ -135,14 +135,10 @@ struct RootView: View {
                     FloatingTabBar(selection: $tab).padding(.bottom, 6)
                 }
             }
-            // Where the system's own bars go down a side, the tabs do too, centred top to
-            // bottom so they stay clear of the corners. It stays up with the keyboard.
-            .safeAreaInset(edge: railEdge == .leading ? .leading : .trailing, spacing: 0) {
-                if railEdge != nil {
-                    FloatingTabBar(selection: $tab, vertical: true).frame(maxHeight: .infinity)
-                }
-            }
-            .environment(\.tabBarClear, railEdge != nil)
+            // iPhone Duo only: where the system's own bars go down a side, the tabs do too,
+            // centred top to bottom so they stay clear of the corners. Every other iPhone
+            // never gets this (railEdge stays nil), so its layout is exactly as before.
+            .modifier(SideTabRail(edge: railEdge, tab: $tab))
             .background { BarEdgeReader(edge: $railEdge) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardUp = true
@@ -183,6 +179,24 @@ struct RootView: View {
         case .map:
             tab = .map
             model.route = nil
+        }
+    }
+}
+
+/// The tabs as a rail down one side (iPhone Duo only). With no edge, the view is untouched.
+private struct SideTabRail: ViewModifier {
+    let edge: HorizontalEdge?
+    @Binding var tab: AppTab
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let edge {
+            content
+                .safeAreaInset(edge: edge, spacing: 0) {
+                    FloatingTabBar(selection: $tab, vertical: true).frame(maxHeight: .infinity)
+                }
+                .environment(\.tabBarClear, true)
+        } else {
+            content
         }
     }
 }
