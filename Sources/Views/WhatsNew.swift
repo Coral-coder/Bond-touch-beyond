@@ -31,9 +31,9 @@ struct WhatsNewView: View {
     /// Newest first, one section per TestFlight build since 59, then the earlier highlights.
     /// Add a section at the top for each build.
     static let sections: [Section] = [
-        Section(title: "Build 80", items: [
-            Item(icon: "rectangle.split.2x1.fill", title: "Made for iPhone Duo",
-                 detail: "Open, Home sits beside a touch pane with their latest touch and the ring to answer it. Propped up, it splits at the fold and glows in their colour. Closed, the tabs move to the side like the system's. The status bar stays hidden on the Duo. Settings → Display size.", go: .displaySize),
+        Section(title: "Build 82", items: [
+            Item(icon: "iphone", title: "Fits iPhone Duo",
+                 detail: "Your usual screens, now filling the Duo's big screen instead of sitting in a box. The status bar is gone everywhere."),
         ]),
         Section(title: "Build 78", items: [
             Item(icon: "square.grid.3x3.fill", title: "Amber VFD theme",

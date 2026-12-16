@@ -55,7 +55,7 @@ struct HomeView: View {
             ForEach(cards) { card($0) }
             if !cards.contains(.feed) { Spacer(minLength: 0) }
         }
-        .tabBarBottomPadding()
+        .padding(.bottom, TabBarSpace.fixed)
         .sheet(isPresented: $editingCards) { HomeCardsEditor() }
         .sheet(isPresented: $showMoodCheckIn) { MoodCheckInSheet() }
         .sheet(isPresented: $showHeart) {

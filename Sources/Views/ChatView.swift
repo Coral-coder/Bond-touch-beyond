@@ -346,7 +346,7 @@ struct ChatView: View {
         }
         .padding(8)
         .glass(cornerRadius: 30)
-        .padding(.horizontal, 12).tabBarBottomPadding(keyboardUp: keyboardUp)
+        .padding(.horizontal, 12).padding(.bottom, keyboardUp ? 8 : TabBarSpace.fixed)
     }
 }
 

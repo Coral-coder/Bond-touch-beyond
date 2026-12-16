@@ -895,9 +895,6 @@ private struct NeonStyleCard: View {
 /// Settings → Display size: how big text and icons are across the app.
 struct DisplaySizeCard: View {
     @AppStorage("displayScale") private var displayScale = 0.92
-    /// Home as two panes (your layout and a touch pane) on iPhone Duo's big screen.
-    @AppStorage("duoSplitHome") private var duoSplitHome = true
-    @Environment(\.horizontalSizeClass) private var sizeClass
     private static let sizes: [(String, Double)] = [("Smaller", 0.86), ("Small", 0.92), ("Standard", 1.0)]
 
     var body: some View {
@@ -910,13 +907,6 @@ struct DisplaySizeCard: View {
                 .pickerStyle(.segmented)
                 Text("Text and icons everywhere in the app.")
                     .font(.caption).foregroundStyle(Theme.subtitle)
-                #if DUO_SDK
-                // Only on a wide screen (iPhone Duo open): the one place the two panes show.
-                if sizeClass == .regular {
-                    Toggle("Two-pane Home on iPhone Duo", isOn: $duoSplitHome)
-                        .foregroundStyle(Theme.title).padding(.top, 6)
-                }
-                #endif
             }
         }
     }

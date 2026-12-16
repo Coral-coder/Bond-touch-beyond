@@ -93,7 +93,7 @@ struct BubbleHome: View {
             }
         }
         .padding(.horizontal, 6)
-        .tabBarBottomPadding()
+        .padding(.bottom, TabBarSpace.fixed)
         .modifier(HomeSheets(people: $people, partner: $partnerSheet, compose: $compose))
         .sheet(isPresented: $history) { TouchHistorySheet() }
     }

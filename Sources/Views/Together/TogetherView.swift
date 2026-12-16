@@ -46,7 +46,7 @@ struct TogetherView: View {
                         .font(Theme.font(15)).foregroundStyle(Theme.subtitle).padding(.top, 40)
                 }
                 // Room to scroll the last tiles clear of the tab bar.
-                TabBarScrollSpacer()
+                Color.clear.frame(height: TabBarSpace.scrollGap)
             }
             .padding(.horizontal, 16)
         }
@@ -738,7 +738,7 @@ struct SharedNoteEditor: View {
                 .padding(8).glass(cornerRadius: 16)
                 .noTabBarGap()
         }
-        .padding(16).tabBarBottomPadding()
+        .padding(16).padding(.bottom, TabBarSpace.fixed)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             guard !loaded, let n = together.space(model.selectedPartnerID).notes.first(where: { $0.id == noteID }) else { return }
