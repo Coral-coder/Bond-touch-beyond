@@ -71,7 +71,7 @@ struct TimelineHome: View {
                 .padding(.trailing, 20).padding(.bottom, 8)
             }
         }
-        .padding(.bottom, TabBarSpace.fixed)
+        .tabBarBottomPadding()
         .modifier(HomeSheets(people: $people, partner: $partnerSheet, compose: $compose))
     }
 

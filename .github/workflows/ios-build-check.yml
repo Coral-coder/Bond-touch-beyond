@@ -9,6 +9,7 @@ on:
     paths:
       - "project.yml"
       - "Sources/**"
+      - ".github/workflows/ios-build-check.yml"
 
 concurrency:
   group: ios-build-check-${{ github.ref }}
@@ -20,6 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Same Xcode the TestFlight archive uses, so this check compiles what ships.
+      - name: Select Xcode 27 or later
+        run: |
+          xcode=$(ls -d /Applications/Xcode_2[7-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -z "$xcode" ]; then
+            echo "::error::No Xcode 27+ on this runner:"; ls -d /Applications/Xcode*.app; exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          echo "::notice::$(xcodebuild -version | head -1), iOS SDK $(xcrun --sdk iphoneos --show-sdk-version) (iPhone Duo layout needs 27.1+)"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -28,6 +39,13 @@ jobs:
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Report Swift conditions
+        run: |
+          conds=$(xcodebuild -project BondTouchBeyond.xcodeproj -scheme BondTouchBeyond \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug -showBuildSettings 2>/dev/null \
+            | awk '/^Build settings for action .* and target /{inside = ($NF == "BondTouchBeyond:")} inside && /^[[:space:]]*SWIFT_ACTIVE_COMPILATION_CONDITIONS = /{sub(/^[^=]*= /, ""); print; exit}')
+          echo "::notice::App Swift conditions (simulator): $conds"
 
       - name: Build for simulator (no signing)
         run: |

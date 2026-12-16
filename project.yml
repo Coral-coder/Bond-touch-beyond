@@ -8,7 +8,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "79"
+    CURRENT_PROJECT_VERSION: "80"
     SWIFT_VERSION: "5.9"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -90,9 +90,9 @@ targets:
         # declared here (iPhone-only → portrait is enough) or TestFlight rejects the upload.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        # Portrait-only phone app: requiring full screen waives the iPad-multitasking rule
-        # that otherwise demands all four orientations (App Store validation code 90474).
-        UIRequiresFullScreen: true
+        # No UIRequiresFullScreen: on iPhone Duo it makes the system scale or letterbox the app
+        # instead of letting it fill the big screen. It only waived an iPad rule (validation
+        # 90474), and this app is iPhone only (TARGETED_DEVICE_FAMILY 1).
         ITSAppUsesNonExemptEncryption: false
         # CoreBluetooth usage strings are required or the app is rejected / crashes on first scan.
         NSBluetoothAlwaysUsageDescription: Constellation uses Bluetooth to talk to your bracelet and your Bond Heart pendant.
@@ -168,6 +168,33 @@ targets:
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/ThirdParty/libsignal-ffi/target/aarch64-apple-ios/release
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*][arch=arm64]": $(SRCROOT)/ThirdParty/libsignal-ffi/target/aarch64-apple-ios-sim/release
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*][arch=x86_64]": $(SRCROOT)/ThirdParty/libsignal-ffi/target/x86_64-apple-ios/release
+        # iPhone Duo's layout APIs (side tab rail, two-pane Home, hinge) are in the iOS 27.1
+        # SDK. DUO_SDK turns that code on only when building with that SDK or later, so older
+        # Xcodes still build the app (without them).
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.1*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.2*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.3*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.4*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.5*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.6*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.7*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.8*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.9*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos28*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos29*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos3*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.1*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.2*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.3*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.4*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.5*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.6*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.7*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.8*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.9*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator28*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator29*]": $(inherited) DUO_SDK
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator3*]": $(inherited) DUO_SDK
         OTHER_LDFLAGS: -lsignal_ffi -lz
 
   # Apple Watch app: a touch bar and one-tap meanings, relayed through the phone

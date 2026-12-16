@@ -22,6 +22,11 @@ struct RootView: View {
     /// Settings → Display size: scales every font and icon (see `Theme.scale`).
     @AppStorage("displayScale") private var displayScale = 0.92
     @State private var keyboardUp = false
+    /// The side the system puts its own bars on here (iPhone Duo's cover screen and some poses
+    /// of the big screen), or nil for a bar along the bottom as on every other iPhone.
+    @State private var railEdge: HorizontalEdge?
+    /// Wide only on iPhone Duo's open screen (the app is portrait-only on every other iPhone).
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Bumped to start a tab's navigation afresh, so a tapped notification's screen opens from
     /// that tab's root rather than on top of whatever was open.
     @State private var stackReset = 0
@@ -90,6 +95,9 @@ struct RootView: View {
                                     set: { if !$0 { whatsNewSeenBuild = Self.build } })) {
             NavigationStack { WhatsNewView().screenBackground() }
         }
+        // On iPhone Duo (open, or the side-rail screens) the app has the whole screen: no
+        // clock or battery strip along the top. Nothing in the app needs it.
+        .statusBarHidden(sizeClass == .regular || railEdge != nil)
         .preferredColorScheme(Theme.colorScheme)
         .tint(Theme.accent)
         .onAppear { launchChecked = true }
@@ -110,7 +118,7 @@ struct RootView: View {
                         DemoScreen(name: screen)
                     } else {
                         switch tab {
-                        case .home: HomeRouter()
+                        case .home: DuoHome()
                         case .us: NavigationStack { TogetherView().screenBackground() }.id(stackReset)
                         case .touches: MeaningsView()
                         case .map: MapTabView()
@@ -123,10 +131,15 @@ struct RootView: View {
                 // Every scroll view, list and form below gets an empty gap at the end of
                 // its content, so the last row always scrolls up clear of the bar.
                 .tabBarScrollGap()
-                if !keyboardUp {
+                if railEdge == nil && !keyboardUp {
                     FloatingTabBar(selection: $tab).padding(.bottom, 6)
                 }
             }
+            // iPhone Duo only: where the system's own bars go down a side, the tabs do too,
+            // centred top to bottom so they stay clear of the corners. Every other iPhone
+            // never gets this (railEdge stays nil), so its layout is exactly as before.
+            .modifier(SideTabRail(edge: railEdge, tab: $tab))
+            .background { BarEdgeReader(edge: $railEdge) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardUp = true
             }
@@ -169,6 +182,55 @@ struct RootView: View {
         }
     }
 }
+
+/// The tabs as a rail down one side (iPhone Duo only). With no edge, the view is untouched.
+private struct SideTabRail: ViewModifier {
+    let edge: HorizontalEdge?
+    @Binding var tab: AppTab
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let edge {
+            content
+                .safeAreaInset(edge: edge, spacing: 0) {
+                    FloatingTabBar(selection: $tab, vertical: true).frame(maxHeight: .infinity)
+                }
+                .environment(\.tabBarClear, true)
+        } else {
+            content
+        }
+    }
+}
+
+/// Reads where the system puts its bars on a side edge (iOS 27.1 and later; nil before, and on
+/// every iPhone that never uses a side bar).
+private struct BarEdgeReader: View {
+    @Binding var edge: HorizontalEdge?
+
+    var body: some View {
+        #if DUO_SDK
+        if #available(iOS 27.1, *) {
+            SystemBarEdge(edge: $edge)
+        } else {
+            Color.clear
+        }
+        #else
+        Color.clear
+        #endif
+    }
+}
+
+#if DUO_SDK
+@available(iOS 27.1, *)
+private struct SystemBarEdge: View {
+    @Binding var edge: HorizontalEdge?
+    @Environment(\.toolbarVerticalEdge) private var systemEdge
+
+    var body: some View {
+        Color.clear
+            .onChange(of: systemEdge, initial: true) { _, new in edge = new }
+    }
+}
+#endif
 
 /// One screen opened straight away in demo mode (`-demoScreen <name>`), for screenshots.
 private struct DemoScreen: View {

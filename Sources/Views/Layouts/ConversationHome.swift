@@ -44,7 +44,7 @@ struct ConversationHome: View {
             }
             composer
         }
-        .padding(.bottom, TabBarSpace.fixed)
+        .tabBarBottomPadding()
         .modifier(HomeSheets(people: $people, partner: $partnerSheet, compose: $compose))
     }
 

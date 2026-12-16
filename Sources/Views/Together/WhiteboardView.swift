@@ -57,7 +57,7 @@ struct WhiteboardView: View {
             }
             .foregroundStyle(Theme.accent)
         }
-        .padding(16).padding(.bottom, TabBarSpace.fixed)
+        .padding(16).tabBarBottomPadding()
         .navigationTitle("Whiteboard")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {

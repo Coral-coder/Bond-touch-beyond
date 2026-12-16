@@ -61,7 +61,7 @@ struct FocusPadHome: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.bottom, TabBarSpace.fixed)
+        .tabBarBottomPadding()
         .modifier(HomeSheets(people: $people, partner: $partnerSheet, compose: $compose))
         .sheet(isPresented: $history) { TouchHistorySheet() }
     }

@@ -55,7 +55,7 @@ struct BentoHome: View {
             }
             .scrollIndicators(.hidden)
         }
-        .padding(.bottom, TabBarSpace.fixed)
+        .tabBarBottomPadding()
         .modifier(HomeSheets(people: $people, partner: $partnerSheet, compose: $compose))
         .sheet(isPresented: $history) { TouchHistorySheet() }
     }
