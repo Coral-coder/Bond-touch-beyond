@@ -41,7 +41,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             AppBackground()
-            content
+            content.modifier(DuoFullWidth(isDuo: sizeClass == .regular))
         }
         .modifier(ThemeFonts())
         .id(appStyle + paperInk + themeTints + "\(displayScale)")
@@ -137,7 +137,6 @@ struct RootView: View {
                 .tabBarScrollGap()
                 if !keyboardUp {
                     FloatingTabBar(selection: $tab).padding(.bottom, 6)
-                        .modifier(DuoBarWidth(isDuo: sizeClass == .regular))
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -234,11 +233,42 @@ private struct DemoScreen: View {
     }
 }
 
-/// iPhone Duo's open screen only: the same tab bar, kept to a phone-like width in the middle
-/// instead of stretching edge to edge. Every other iPhone gets the bar untouched.
-private struct DuoBarWidth: ViewModifier {
+/// iPhone Duo's open screen only. Apple keeps the inner screen's status bar area, a column
+/// along one edge, out of the safe area, so the app stopped short of it and left an empty
+/// strip. The status bar is hidden, so the same screens and tab bar now run edge to edge
+/// across that column, and stay clear only of what really covers the screen there (the
+/// camera, reported as occlusion regions). Every other iPhone, the cover screen included,
+/// gets the view untouched.
+private struct DuoFullWidth: ViewModifier {
     let isDuo: Bool
     func body(content: Content) -> some View {
-        if isDuo { content.frame(maxWidth: 520) } else { content }
+        if isDuo {
+            #if DUO_SDK
+            if #available(iOS 27.1, *) { content.modifier(DuoFill()) } else { content }
+            #else
+            content
+            #endif
+        } else {
+            content
+        }
     }
 }
+
+#if DUO_SDK
+@available(iOS 27.1, *)
+private struct DuoFill: ViewModifier {
+    func body(content: Content) -> some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let covered = proxy.reservedRegions(kind: .occlusion).map(\.frame)
+            let top = covered.filter { $0.midY < size.height / 2 }.map(\.maxY).max() ?? 0
+            let bottom = covered.filter { $0.midY >= size.height / 2 }.map { size.height - $0.minY }.max() ?? 0
+            content
+                .padding(.top, max(0, top))
+                .padding(.bottom, max(0, bottom))
+                .frame(width: size.width, height: size.height)
+        }
+        .ignoresSafeArea(.container, edges: .horizontal)
+    }
+}
+#endif
