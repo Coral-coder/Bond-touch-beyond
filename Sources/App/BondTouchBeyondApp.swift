@@ -47,6 +47,15 @@ struct BondTouchBeyondApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let model = AppModel()
 
+    /// Info.plist lists every orientation because App Store validation requires it once the
+    /// app can fill iPhone Duo's big screen. Every iPhone has a compact width in portrait, so
+    /// a regular width means the Duo's open screen: only that may turn. Everywhere else the
+    /// app stays portrait, as it always was. RootView asks again when the width class changes.
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        window?.traitCollection.horizontalSizeClass == .regular ? .all : .portrait
+    }
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self

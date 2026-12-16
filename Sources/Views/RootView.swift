@@ -98,9 +98,18 @@ struct RootView: View {
         // On iPhone Duo (open, or the side-rail screens) the app has the whole screen: no
         // clock or battery strip along the top. Nothing in the app needs it.
         .statusBarHidden(sizeClass == .regular || railEdge != nil)
+        // Opening or closing the Duo changes the width class, and with it which orientations
+        // AppDelegate allows. Other iPhones stay compact in portrait, so this never fires there.
+        .onChange(of: sizeClass) { _ in Self.refreshOrientations() }
         .preferredColorScheme(Theme.colorScheme)
         .tint(Theme.accent)
         .onAppear { launchChecked = true }
+    }
+
+    @MainActor private static func refreshOrientations() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        }
     }
 
     @ViewBuilder private var content: some View {
