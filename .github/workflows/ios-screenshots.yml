@@ -42,13 +42,16 @@ jobs:
           import json,sys
           for t in json.load(sys.stdin)["devicetypes"]:
               if "duo" in t["name"].lower(): print(t["identifier"]); break')
-          RT=$(xcrun simctl list runtimes -j | python3 -c '
+          UDID=""
+          for RT in $(xcrun simctl list runtimes -j | python3 -c '
           import json,sys
           rs=[r for r in json.load(sys.stdin)["runtimes"] if r["platform"]=="iOS" and r["isAvailable"]]
-          rs.sort(key=lambda r:[int(x) for x in r["version"].split(".")])
-          print(rs[-1]["identifier"])')
-          echo "::notice::Duo type=$TYPE runtime=$RT"
-          UDID=$(xcrun simctl create duo "$TYPE" "$RT")
+          rs.sort(key=lambda r:("iPhone19" not in r["identifier"], [-int(x) for x in r["version"].split(".")]))
+          print(" ".join(r["identifier"] for r in rs))'); do
+            if UDID=$(xcrun simctl create duo "$TYPE" "$RT" 2>/dev/null); then echo "::notice::Duo type=$TYPE runtime=$RT"; break; fi
+            UDID=""
+          done
+          [ -n "$UDID" ] || { echo "::error::No runtime takes the Duo"; exit 1; }
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
