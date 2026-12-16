@@ -39,6 +39,13 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Report Swift conditions
+        run: |
+          conds=$(xcodebuild -project BondTouchBeyond.xcodeproj -scheme BondTouchBeyond \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug -showBuildSettings 2>/dev/null \
+            | awk '/^Build settings for action .* and target /{inside = ($NF == "BondTouchBeyond:")} inside && /^[[:space:]]*SWIFT_ACTIVE_COMPILATION_CONDITIONS = /{sub(/^[^=]*= /, ""); print; exit}')
+          echo "::notice::App Swift conditions (simulator): $conds"
+
       - name: Build for simulator (no signing)
         run: |
           xcodebuild \
