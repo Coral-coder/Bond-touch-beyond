@@ -61,7 +61,7 @@ jobs:
         run: |
           xcodebuild -project BondTouchBeyond.xcodeproj -scheme BondTouchBeyond \
             -destination "id=${{ steps.sim.outputs.udid }}" -configuration Debug \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -5
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E 'error:' build.log | sort -u | head -30; exit 1; }
 
       - name: Run and probe
         env:

@@ -42,8 +42,8 @@ struct RootView: View {
         ZStack {
             AppBackground()
             content.modifier(DuoFullWidth(isDuo: sizeClass == .regular))
+            DuoProbe(tag: "root", sizeClass: sizeClass)
         }
-        .overlay { DuoProbe(tag: "root", sizeClass: sizeClass) }
         .modifier(ThemeFonts())
         .id(appStyle + paperInk + themeTints + "\(displayScale)")
         // System text styles (captions, titles) follow the display size too.
