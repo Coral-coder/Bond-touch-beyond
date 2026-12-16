@@ -86,7 +86,7 @@ struct PrivateSpaceView: View {
         .padding(.horizontal, Metric.buttonMargin)
         .padding(.top, Metric.buttonMargin)
         // Clear of the floating tab bar.
-        .tabBarBottomPadding(12)
+        .padding(.bottom, TabBarSpace.fixed + 12)
     }
 
     // MARK: Passcode entry
@@ -113,7 +113,7 @@ struct PrivateSpaceView: View {
         .padding(.horizontal, Metric.buttonMargin)
         .padding(.top, Metric.buttonMargin)
         // Clear of the floating tab bar.
-        .tabBarBottomPadding(12)
+        .padding(.bottom, TabBarSpace.fixed + 12)
     }
 
     private func keypad(allowBiometrics: Bool) -> some View {

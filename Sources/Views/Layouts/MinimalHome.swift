@@ -63,7 +63,7 @@ struct MinimalHome: View {
                 Spacer()
             }
         }
-        .tabBarBottomPadding(8)
+        .padding(.bottom, TabBarSpace.fixed + 8)
         .modifier(HomeSheets(people: $people, partner: $partnerSheet, compose: $compose))
         .sheet(isPresented: $history) { TouchHistorySheet() }
     }

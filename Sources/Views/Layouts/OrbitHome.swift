@@ -90,7 +90,7 @@ struct OrbitHome: View {
 
             panel
         }
-        .tabBarBottomPadding()
+        .padding(.bottom, TabBarSpace.fixed)
         .modifier(HomeSheets(people: $people, partner: $partnerSheet, compose: $compose))
     }
 
