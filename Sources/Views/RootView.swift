@@ -43,6 +43,7 @@ struct RootView: View {
             AppBackground()
             content.modifier(DuoFullWidth(isDuo: sizeClass == .regular))
         }
+        .overlay { DuoProbe(tag: "root", sizeClass: sizeClass) }
         .modifier(ThemeFonts())
         .id(appStyle + paperInk + themeTints + "\(displayScale)")
         // System text styles (captions, titles) follow the display size too.
@@ -264,6 +265,7 @@ private struct DuoFill: ViewModifier {
             let top = covered.filter { $0.midY < size.height / 2 }.map(\.maxY).max() ?? 0
             let bottom = covered.filter { $0.midY >= size.height / 2 }.map { size.height - $0.minY }.max() ?? 0
             content
+                .overlay { DuoProbe(tag: "duofill covered=\(covered) division=\(proxy.reservedRegions(kind: .division).map(\.frame))", sizeClass: nil) }
                 .padding(.top, max(0, top))
                 .padding(.bottom, max(0, bottom))
                 .frame(width: size.width, height: size.height)
@@ -272,3 +274,27 @@ private struct DuoFill: ViewModifier {
     }
 }
 #endif
+
+
+/// Diagnosis only (branch duo-diagnose): prints geometry once.
+private struct DuoProbe: View {
+    let tag: String
+    let sizeClass: UserInterfaceSizeClass?
+    var body: some View {
+        GeometryReader { p in
+            Color.clear.onAppear {
+                var w = ""
+                for case let sc as UIWindowScene in UIApplication.shared.connectedScenes {
+                    w += "scene=\(sc.coordinateSpace.bounds) screen=\(sc.screen.bounds) "
+                    for win in sc.windows { w += "win=\(win.frame) winSafe=\(win.safeAreaInsets) hsc=\(win.traitCollection.horizontalSizeClass.rawValue) " }
+                }
+                var sdk = "noDUO_SDK"
+                #if DUO_SDK
+                sdk = "DUO_SDK"
+                #endif
+                print("DUOPROBE \(sdk) os=\(UIDevice.current.systemVersion) \(tag) size=\(p.size) safe=\(p.safeAreaInsets) frameGlobal=\(p.frame(in: .global)) sizeClass=\(String(describing: sizeClass)) \(w)")
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}

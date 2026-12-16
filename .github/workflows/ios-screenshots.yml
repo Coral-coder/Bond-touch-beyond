@@ -1,6 +1,5 @@
-# Builds the app for the iPhone simulator, opens every screen in demo mode (sample data, no
-# accounts or permissions) across themes and home layouts, and screenshots each one. The
-# pictures, and contact sheets of them, are pushed to the `screenshots` branch.
+# TEMPORARY (branch duo-diagnose): boots an iPhone Duo simulator, runs the app in demo mode
+# and records its geometry and screenshots, to find why Home stops short of the right edge.
 name: iOS screenshots
 
 on:
@@ -10,7 +9,7 @@ on:
       - ".github/workflows/ios-screenshots.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   shots:
@@ -22,9 +21,6 @@ jobs:
       - name: Select Xcode 27 or later
         run: |
           xcode=$(ls -d /Applications/Xcode_2[7-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
-          if [ -z "$xcode" ]; then
-            echo "::error::No Xcode 27+ on this runner:"; ls -d /Applications/Xcode*.app; exit 1
-          fi
           sudo xcode-select -s "$xcode/Contents/Developer"
           echo "::notice::$(xcodebuild -version | head -1), iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
 
@@ -37,27 +33,26 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Pick and boot a simulator
+      - name: Make and boot an iPhone Duo simulator
         id: sim
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          xcrun simctl list devicetypes
+          xcrun simctl list runtimes
+          TYPE=$(xcrun simctl list devicetypes -j | python3 -c '
           import json,sys
-          d=json.load(sys.stdin)["devices"]
-          best=None
-          for rt,devs in d.items():
-              if "iOS" not in rt: continue
-              for x in devs:
-                  if x["name"] in ("iPhone 16 Pro","iPhone 16","iPhone 15 Pro"):
-                      best=x["udid"]
-          # Newer Xcodes may not ship those models: then any iPhone on the newest iOS.
-          if not best:
-              for rt in sorted((r for r in d if "iOS" in r), key=lambda r: [int(n) for n in r.split("iOS-")[-1].split("-") if n.isdigit()]):
-                  for x in d[rt]:
-                      if x["name"].startswith("iPhone"): best=x["udid"]
-          print(best or "")')
+          for t in json.load(sys.stdin)["devicetypes"]:
+              if "duo" in t["name"].lower(): print(t["identifier"]); break')
+          RT=$(xcrun simctl list runtimes -j | python3 -c '
+          import json,sys
+          rs=[r for r in json.load(sys.stdin)["runtimes"] if r["platform"]=="iOS" and r["isAvailable"]]
+          rs.sort(key=lambda r:[int(x) for x in r["version"].split(".")])
+          print(rs[-1]["identifier"])')
+          echo "::notice::Duo type=$TYPE runtime=$RT"
+          UDID=$(xcrun simctl create duo "$TYPE" "$RT")
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl io "$UDID" enumerate || true
 
       - name: Build for the simulator
         run: |
@@ -65,107 +60,31 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" -configuration Debug \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -5
 
-      - name: Screenshot every screen
+      - name: Run and probe
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
           APP=build/Build/Products/Debug-iphonesimulator/BondTouchBeyond.app
           ID=com.lightwave.beyond
+          plutil -p "$APP/Info.plist" | grep -iE "DTSDK|DTPlatformVersion|MinimumOS|StatusBar|Orientation|FullScreen" || true
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
-          xcrun simctl privacy "$UDID" grant location-always "$ID" || true
-          xcrun simctl privacy "$UDID" grant photos "$ID" || true
           mkdir -p shots
-          # One launch, watched: what simctl says, the app's own output, and the system log
-          # for it, so a launch that fails or stops is explained in the run log.
-          xcrun simctl terminate "$UDID" "$ID" 2>/dev/null || true
-          echo "----- launch -----"
-          xcrun simctl launch --stdout="$PWD/shots/app-stdout.txt" --stderr="$PWD/shots/app-stderr.txt" "$UDID" "$ID" -demo -appStyle aero
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            sleep 1
-            if xcrun simctl spawn "$UDID" launchctl list | grep -q "UIKitApplication:com.lightwave.beyond"; then echo "t=${i}s running"; else echo "t=${i}s NOT running"; fi
-          done
-          echo "----- app stdout/stderr -----"
-          tail -60 shots/app-stdout.txt 2>/dev/null; tail -80 shots/app-stderr.txt 2>/dev/null
-          echo "----- why it ended -----"
-          xcrun simctl spawn "$UDID" log show --last 2m --style compact \
-            --predicate '(eventMessage CONTAINS "com.lightwave.beyond" AND NOT (eventMessage CONTAINS "widget")) OR processImagePath CONTAINS "BondTouchBeyond.app"' \
-            2>/dev/null | grep -iE "exit|kill|termin|jetsam|watchdog|reason|crash|fault|error|exception|signal|abort" | grep -vi "biome" | tail -60 || true
-          sleep 20
-          ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | tail -20
-          for f in ~/Library/Logs/DiagnosticReports/*; do
-            [ -e "$f" ] || continue
-            if grep -qi "BondTouch\|lightwave" "$f" 2>/dev/null; then cp "$f" shots/ ; echo "----- crash report $f -----"; head -c 8000 "$f"; fi
-          done
-          shot() {
+          run() {
             name="$1"; shift
             xcrun simctl terminate "$UDID" "$ID" 2>/dev/null || true
-            xcrun simctl launch "$UDID" "$ID" -demo "$@" >/dev/null
-            sleep 8
-            xcrun simctl io "$UDID" screenshot "shots/$name.png" >/dev/null 2>&1
-            sips -Z 1000 "shots/$name.png" >/dev/null
-            echo "shot $name"
+            xcrun simctl launch --stdout="$PWD/shots/$name.txt" --stderr="$PWD/shots/$name.err" "$UDID" "$ID" -demo -appStyle aero "$@" >/dev/null
+            sleep 10
+            for d in internal external; do xcrun simctl io "$UDID" screenshot --display=$d "shots/$name-$d.png" >/dev/null 2>&1 || true; done
+            xcrun simctl io "$UDID" screenshot "shots/$name.png" >/dev/null 2>&1 || true
+            echo "----- $name -----"; grep DUOPROBE "shots/$name.txt" "shots/$name.err" || true
+            for f in shots/$name*.png; do [ -e "$f" ] && echo "$f $(sips -g pixelWidth -g pixelHeight "$f" | tail -2 | tr -s ' ' | tr '\n' ' ')"; done
           }
-          for t in aero neon pastel mono aurora paper chalk bubble raindrop citrus; do
-            shot "theme-$t" -appStyle "$t" -homeLayout classic -classicCards ""
-          done
-          for l in minimal minimal2 focus conversation bento deck timeline orbit oneHand bubbles; do
-            shot "layout-$l" -appStyle aero -homeLayout "$l"
-          done
-          shot "layout-bubbles-bubble" -appStyle bubble -homeLayout bubbles
-          shot "layout-bento-citrus" -appStyle citrus -homeLayout bento
-          shot "classic-all-cards" -appStyle aero -homeLayout classic -classicCards "pair,weather,together,send,meanings,feed"
-          for tab in us touches chat map settings; do
-            shot "tab-$tab" -appStyle aero -demoTab "$tab"
-          done
-          shot "tab-settings-open" -appStyle aero -demoTab settings -themePickerOpen 1 -layoutPickerOpen 1
-          shot "tab-us-raindrop" -appStyle raindrop -demoTab us
-          # The same screens scrolled to the end: the last row must sit above the tab bar.
-          for tab in us touches settings; do
-            shot "bottom-tab-$tab" -appStyle aero -demoTab "$tab" -demoScrollBottom 1
-          done
-          for s in games partner dates todo likes radar love roulette repair memories metamours agreements jar battery people notes; do
-            shot "bottom-$s" -appStyle aero -demoScreen "$s" -demoScrollBottom 1
-          done
-          for s in chat games pool chess checkers backgammon battleship whiteboard todo notes likes dates radar battery jar love roulette question agreements repair memories polycal metamours story wavelength compose draw partner weather homeCards people private; do
-            shot "screen-$s" -appStyle aero -demoScreen "$s"
-          done
+          run home -homeLayout classic
+          run us -demoTab us
+          run settings -demoTab settings
 
-      - name: Contact sheets
-        continue-on-error: true
-        run: |
-          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet --user pillow
-          python3 - <<'EOF'
-          import glob, os
-          from PIL import Image, ImageDraw, ImageFont
-          files = sorted(glob.glob("shots/*.png"))
-          groups = {}
-          for f in files:
-              groups.setdefault(os.path.basename(f).split("-")[0], []).append(f)
-          try:
-              font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 28)
-          except Exception:
-              font = ImageFont.load_default()
-          for g, fs in groups.items():
-              ims = [Image.open(f).convert("RGB") for f in fs]
-              w, h = 460, int(460 * ims[0].height / ims[0].width)
-              cols = 5
-              rows = (len(ims) + cols - 1) // cols
-              sheet = Image.new("RGB", (cols * (w + 20) + 20, rows * (h + 70) + 20), (233, 230, 225))
-              d = ImageDraw.Draw(sheet)
-              for i, (im, f) in enumerate(zip(ims, fs)):
-                  x = 20 + (i % cols) * (w + 20); y = 20 + (i // cols) * (h + 70)
-                  sheet.paste(im.resize((w, h)), (x, y))
-                  d.text((x, y + h + 10), os.path.basename(f)[:-4], fill=(20, 20, 20), font=font)
-              sheet.save(f"shots/sheet-{g}.jpg", quality=85)
-          EOF
-
-      - name: Push to the screenshots branch
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: |
-          cd shots
-          git init -q -b screenshots
-          git config user.name "screenshots-bot"
-          git config user.email "screenshots-bot@users.noreply.github.com"
-          git add . && git commit -qm "Screenshots of ${GITHUB_SHA::7}"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots
+        with:
+          name: duo-shots
+          path: shots
