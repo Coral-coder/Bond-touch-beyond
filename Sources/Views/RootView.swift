@@ -42,16 +42,24 @@ struct RootView: View {
     @AppStorage("whatsNewSeenBuild") private var whatsNewSeenBuild = ""
     private static let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
 
+    /// iPhone Duo: its open screen (regular width), or its small screen (system bars on a side).
+    private var isDuo: Bool { sizeClass == .regular || barEdge != nil }
+    /// A theme or display size change rebuilds the whole tree, so every colour and size updates.
+    private var rebuildID: String { appStyle + paperInk + themeTints + "\(displayScale)" }
+    private var largestTypeSize: DynamicTypeSize {
+        displayScale < 0.9 ? .small : displayScale < 0.97 ? .medium : .accessibility5
+    }
+
     var body: some View {
         ZStack {
             AppBackground()
-            content.modifier(DuoFullWidth(isDuo: sizeClass == .regular || barEdge != nil))
+            content.modifier(DuoFullWidth(isDuo: isDuo))
         }
         .background { BarEdgeReader(edge: $barEdge) }
         .modifier(ThemeFonts())
-        .id(appStyle + paperInk + themeTints + "\(displayScale)")
+        .id(rebuildID)
         // System text styles (captions, titles) follow the display size too.
-        .dynamicTypeSize(...(displayScale < 0.9 ? DynamicTypeSize.small : displayScale < 0.97 ? .medium : .accessibility5))
+        .dynamicTypeSize(...largestTypeSize)
         .overlay(alignment: .top) { RecoveryBanner().padding(.top, 60) }
         .overlay(alignment: .top) { BraceletPromptBanner().padding(.top, 60) }
         // A heartbeat arriving (or replayed): the live EKG, over whatever screen is open.

@@ -228,7 +228,7 @@ extension AppModel {
         }
         // Started with the iPhone locked: the reminders are built once the saved spaces are read.
         together.onFilesRead = { [weak self] in
-            Task { @MainActor in self?.scheduleDateReminders() }
+            Task { @MainActor in self?.scheduleDateReminders(); self?.scheduleStandReminders() }
         }
         scheduleDateReminders()
     }

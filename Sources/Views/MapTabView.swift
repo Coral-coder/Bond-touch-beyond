@@ -290,7 +290,16 @@ private struct PlacesSheet: View {
         // sharing off that can be from an earlier session). Live sharing keeps that current
         // by itself; a one-off request for a current fix is only made while it's off.
         if let here = model.location.liveLocation { save(placeName, at: here.coordinate); return }
-        guard !model.location.running else { noFix = true; return }
+        if model.location.running {
+            // Sharing just started and hasn't reported yet: a fix from the last couple of
+            // minutes still counts as here; anything older doesn't.
+            if let recent = model.location.lastLocation, Date().timeIntervalSince(recent.timestamp) < 120 {
+                save(placeName, at: recent.coordinate)
+            } else {
+                noFix = true
+            }
+            return
+        }
         locating = true
         Task { @MainActor in
             let fix = await model.location.freshFix()
