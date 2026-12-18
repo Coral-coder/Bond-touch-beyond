@@ -243,6 +243,9 @@ private struct PlacesSheet: View {
     let mapCenter: CLLocationCoordinate2D
     @State private var name = ""
     @State private var useMapCentre = false
+    /// "Where I am": waiting for the phone's current location, and whether the last try got none.
+    @State private var locating = false
+    @State private var noFix = false
 
     var body: some View {
         NavigationStack {
@@ -255,10 +258,10 @@ private struct PlacesSheet: View {
                     }
                     .pickerStyle(.segmented)
                     Button("Save place") { add() }
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty
-                                  || (!useMapCentre && model.location.coordinate == nil))
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || locating)
                 } footer: {
-                    Text("When you arrive at a saved place, your partners feel a touch on their bracelet saying so. Needs location access set to Always.")
+                    Text(noFix ? "Couldn't get your current location. Check location access."
+                               : "When you arrive at a saved place, your partners feel a touch on their bracelet saying so. Needs location access set to Always.")
                 }
                 if !store.savedPlaces.isEmpty {
                     Section("Saved") {
@@ -279,9 +282,33 @@ private struct PlacesSheet: View {
     }
 
     private func add() {
-        let at = useMapCentre ? mapCenter : (model.location.coordinate ?? mapCenter)
-        store.savedPlaces.append(SavedPlace(name: name.trimmingCharacters(in: .whitespaces),
-                                            latitude: at.latitude, longitude: at.longitude))
-        name = ""
+        guard !locating else { return }
+        let placeName = name.trimmingCharacters(in: .whitespaces)
+        noFix = false
+        if useMapCentre { save(placeName, at: mapCenter); return }
+        // "Where I am" is where the phone is now, not the last fix it happened to keep (with
+        // sharing off that can be from an earlier session). Live sharing keeps that current
+        // by itself; a one-off request for a current fix is only made while it's off.
+        if let here = model.location.liveLocation { save(placeName, at: here.coordinate); return }
+        guard !model.location.running else { noFix = true; return }
+        locating = true
+        Task { @MainActor in
+            let fix = await model.location.freshFix()
+            locating = false
+            // freshFix() hands back the last stored fix when nothing new comes in: only one
+            // from the last couple of minutes counts as here. Otherwise nothing is saved and
+            // what was typed stays.
+            if let fix, Date().timeIntervalSince(fix.timestamp) < 120 {
+                save(placeName, at: fix.coordinate)
+            } else {
+                noFix = true
+            }
+        }
+    }
+
+    private func save(_ placeName: String, at: CLLocationCoordinate2D) {
+        store.savedPlaces.append(SavedPlace(name: placeName, latitude: at.latitude, longitude: at.longitude))
+        // Cleared for the next place, unless something new was typed while the location was found.
+        if name.trimmingCharacters(in: .whitespaces) == placeName { name = "" }
     }
 }

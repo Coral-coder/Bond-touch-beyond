@@ -327,6 +327,12 @@ final class BraceletManager: NSObject, ObservableObject {
     /// A touch that arrived while the bracelet was (re)connecting; played once it's back if
     /// still fresh, instead of being dropped.
     private var pendingPlay: (touch: TouchMessage, at: Date)?
+    /// iOS relaunched the app and handed the connection back (`willRestoreState`): until the
+    /// generation is known again, what the bracelet reports on its touch channel is kept here,
+    /// in order, instead of being lost, and then handled as usual (`replayRestoredTouches`).
+    /// Both are cleared with the rest of the session state, so nothing is carried over.
+    private var restoredSession = false
+    private var restoredTouches: [(CBUUID, Data)] = []
 
     /// The bracelet this phone pairs with, remembered across launches. A pending connect to
     /// it by identifier is the only reconnect iOS completes in the background (a scan with no
@@ -1167,6 +1173,8 @@ extension BraceletManager: CBCentralManagerDelegate {
         if p.state == .connected {
             linkUp = true
             resetConnectionState()
+            // The bracelet is already notifying: keep a touch made before discovery is done.
+            restoredSession = true
             enterConnecting()
             p.discoverServices(nil)
         } else {
@@ -1263,6 +1271,8 @@ extension BraceletManager: CBCentralManagerDelegate {
         v1 = BondGATT.V1Commands()
         v1Started = false
         v1Touches = []
+        restoredSession = false
+        restoredTouches = []
     }
 
     /// The generation is known: start its session as the original's manager does.
@@ -1272,6 +1282,47 @@ extension BraceletManager: CBCentralManagerDelegate {
         case .v1: startV1(p)
         case .v2, .v4, .mini: startV2Base(p)
         case .v3: break
+        }
+    }
+
+    /// A session iOS restored, generation not known again yet: keeps what arrives on the two
+    /// touch channels (FFB2 on a Bond Touch More, the event channel on the others) and nothing
+    /// else. More than 64 can't be a touch or two: then none is kept, as it was before.
+    private func holdRestoredTouch(_ uuid: CBUUID, _ data: Data) {
+        guard restoredSession, uuid == BondGATT.ffb2 || uuid == BondGATT.charEvent else { return }
+        guard restoredTouches.count < 64 else {
+            restoredSession = false
+            restoredTouches = []
+            return
+        }
+        restoredTouches.append((uuid, data))
+    }
+
+    /// The generation is known again after a restore: what was kept goes to the usual touch
+    /// handling, in order, and nothing more is kept. Only touches: a pairing signal or a
+    /// double tap from before isn't answered late. A classic v1 times the gaps of a touch by
+    /// when its events arrive, so a replay would get them wrong, and its are dropped.
+    private func replayRestoredTouches() {
+        guard restoredSession else { return }
+        restoredSession = false
+        let held = restoredTouches
+        restoredTouches = []
+        guard let gen else { return }
+        for (uuid, data) in held {
+            switch gen {
+            case .v3:
+                guard uuid == BondGATT.ffb2 else { continue }
+                if let touch = v3Recording.feed(data) { onLocalTap?(touch.samples, 3, bondID(forSlot: touch.slot)) }
+            case .v2, .v4, .mini:
+                guard uuid == BondGATT.charEvent else { continue }
+                let event = BondGATT.v2Event(data)
+                switch event {
+                case .segment, .timeout: handleV2Event(event)
+                default: break
+                }
+            case .v1:
+                break
+            }
         }
     }
 }
@@ -1307,6 +1358,7 @@ extension BraceletManager: CBPeripheralDelegate {
             if gen == nil, let ffb1 = chars[BondGATT.ffb1] {
                 gen = .v3
                 peripheral.setNotifyValue(true, for: ffb1)
+                replayRestoredTouches()
             }
         } else if gen == nil, servicesAwaitingChars == 0 {
             // Non-v3, every service's characteristics known (the session needs chars from
@@ -1317,6 +1369,7 @@ extension BraceletManager: CBPeripheralDelegate {
                 // App service present but no readable version char — default to the v2 base.
                 gen = .v2
                 startSession(peripheral)
+                replayRestoredTouches()
             }
         }
     }
@@ -1336,6 +1389,7 @@ extension BraceletManager: CBPeripheralDelegate {
             gen = detected
             NetLog.shared.record(.send, "Bracelet: generation \(detected)", version.map { String(format: "API 0x%02X", $0) } ?? "")
             startSession(peripheral)
+            replayRestoredTouches()
             return
         }
 
@@ -1345,7 +1399,11 @@ extension BraceletManager: CBPeripheralDelegate {
             return
         }
 
-        guard let gen else { return }
+        guard let gen else {
+            // Restored by iOS and the generation isn't known again yet: a touch is kept for then.
+            if restoredSession { holdRestoredTouch(characteristic.uuid, data) }
+            return
+        }
         switch gen {
         case .v3:
             if characteristic.uuid == BondGATT.ffb2 {

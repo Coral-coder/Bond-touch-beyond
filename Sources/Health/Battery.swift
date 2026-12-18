@@ -209,16 +209,30 @@ final class BatteryService: ObservableObject {
         }
     }
 
+    /// Last night's sleep in hours. The window follows the night, not the clock: the 18 hours
+    /// up to your last wake-up (the end of the newest asleep sample, within the last 36 hours).
+    /// A plain "last 20 hours" lost the start of the night through the evening, so the figure,
+    /// and the battery with it, sank hour by hour.
     private func lastNightSleep() async -> Double? {
         await withCheckedContinuation { cont in
-            let since = Date().addingTimeInterval(-20 * 3600)
+            let now = Date()
+            // 36 hours to find the wake-up, plus the 18 before it, so that night is read whole.
+            let since = now.addingTimeInterval(-54 * 3600)
+            // Newest first, so the limit can only cut off the oldest samples, never last night's.
             let q = HKSampleQuery(sampleType: sleepType, predicate: HKQuery.predicateForSamples(withStart: since, end: nil),
-                                  limit: 300, sortDescriptors: nil) { _, s, _ in
+                                  limit: 300, sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]) { _, s, _ in
                 let asleep = (s as? [HKCategorySample])?.filter {
                     $0.value != HKCategoryValueSleepAnalysis.inBed.rawValue && $0.value != HKCategoryValueSleepAnalysis.awake.rawValue
                 } ?? []
-                let secs = asleep.reduce(0.0) { $0 + $1.endDate.timeIntervalSince($1.startDate) }
-                cont.resume(returning: asleep.isEmpty ? nil : secs / 3600)
+                guard let wake = asleep.map(\.endDate).max(), now.timeIntervalSince(wake) < 36 * 3600 else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                let from = wake.addingTimeInterval(-18 * 3600)
+                let secs = asleep.reduce(0.0) { sum, sample in
+                    sum + max(0, sample.endDate.timeIntervalSince(max(sample.startDate, from)))
+                }
+                cont.resume(returning: secs / 3600)
             }
             store.execute(q)
         }

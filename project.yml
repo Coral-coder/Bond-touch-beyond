@@ -161,6 +161,8 @@ targets:
           - $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
         # Communication notifications (sender name, Siri announce, CarPlay).
         com.apple.developer.usernotifications.communication: true
+        # Time-sensitive notifications: partner pushes ask for it, so a Focus lets them through.
+        com.apple.developer.usernotifications.time-sensitive: true
         # CarPlay (Apple-approved). If the signing profile doesn't carry it yet, the TestFlight
         # workflow archives again without it rather than failing.
         com.apple.developer.carplay-communication: true
@@ -377,7 +379,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.usernotifications.content-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationViewController
           NSExtensionAttributes:
-            UNNotificationExtensionCategory: TOUCH
+            UNNotificationExtensionCategory: [TOUCH, TOUCH_ORIGINAL]
             UNNotificationExtensionInitialContentSizeRatio: 0.6
             UNNotificationExtensionDefaultContentHidden: false
             UNNotificationExtensionUserInteractionEnabled: false

@@ -15,6 +15,9 @@ struct PrivateSpaceView: View {
     @State private var firstCode = ""
     @State private var error: String?
     @State private var section: Section = .chat
+    /// A photo is open full screen from the chat or the gallery. Its viewer reports a
+    /// screenshot itself, so the general notice below isn't sent as well.
+    @State private var photoOpen = false
 
     private static let purpleTop = Color(rgbInt: 0x7A3B9E)
     private static let purpleBottom = Color(rgbInt: 0xC8558F)
@@ -204,14 +207,19 @@ struct PrivateSpaceView: View {
                 }
                 .environmentObject(model)
                 .environmentObject(store)
+                .environment(\.photoViewerOpen, $photoOpen)
                 .environment(\.colorScheme, .dark)
                 .tint(Theme.accent)
             }
         }
         .padding(.top, 8)
+        // Nothing is open when this comes on screen (a viewer closes with the screen under it).
+        .onAppear { photoOpen = false }
         // A screenshot is still possible of the parts outside the shield (and on iOS versions
-        // where it can't hide anything): tell the partner, as the original does.
+        // where it can't hide anything): tell the partner, as the original does. Not while a
+        // photo is open full screen: its viewer sends the notice for that, and only one goes.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+            guard !photoOpen else { return }
             Task { await model.sendChatText("📸 Took a screenshot of Private Space") }
         }
     }
@@ -224,6 +232,8 @@ struct PrivateSpaceView: View {
 private struct PrivateGallery: View {
     @EnvironmentObject var model: AppModel
     @State private var open: ChatMessage?
+    /// Tells Private Space while a photo is open full screen (see `PhotoViewerOpenKey`).
+    @Environment(\.photoViewerOpen) private var photoViewerOpen
 
     private var photos: [ChatMessage] {
         model.chatMessages(for: model.selectedPartnerID).filter { $0.kind == .image && $0.imageFile != nil }.reversed()
@@ -249,6 +259,7 @@ private struct PrivateGallery: View {
             }
         }
         .fullScreenCover(item: $open) { msg in ChatPhotoViewer(message: msg) }
+        .onChange(of: open?.id) { photoViewerOpen.wrappedValue = $0 != nil }
         .onAppear { model.sweepChatPhotos() }
     }
 

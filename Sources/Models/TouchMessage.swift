@@ -127,8 +127,15 @@ enum TouchArchive {
         return recent((try? JSONDecoder().decode([TouchMessage].self, from: data)) ?? [])
     }
 
+    /// False while the saved feed hasn't been read yet: the file is under complete protection,
+    /// so an app started while the iPhone is locked can't open it. Saving then would put a
+    /// near-empty feed over the real one, so `save` does nothing until the app has read the
+    /// file and merged it (the app sets this).
+    static var loaded = true
+
     /// Caps to the most recent `perBond` per partner, oldest-first overall, and saves.
     static func save(_ history: [TouchMessage]) {
+        guard loaded else { return }
         var byBond: [String: [TouchMessage]] = [:]
         for t in recent(history) { byBond[t.bondID, default: []].append(t) }
         var capped: [TouchMessage] = []

@@ -19,6 +19,8 @@ struct BondWatchApp: App {
         }
         // A partner's touch notification: drawn, and played on the wrist when it opens.
         WKNotificationScene(controller: TouchNotificationController.self, category: "TOUCH")
+        // The same for a touch from a partner on the original app (no Kiss back there).
+        WKNotificationScene(controller: TouchNotificationController.self, category: "TOUCH_ORIGINAL")
     }
 }
 
@@ -177,6 +179,21 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
         send(msg)
         lastSent = Date()
         WatchVibration.tick()   // silent confirmation (Apple's .success plays a tone)
+    }
+
+    /// A reply button on a touch notification that reached the watch app: the phone sends
+    /// the reply to that partner, as it does for the same button on its own notification.
+    /// The app may have been started just for this, with the link still coming up, so it
+    /// waits a moment for it (2 seconds at most) before sending; `done` is called after.
+    func answerNotification(_ action: String, bond: String, tries: Int = 10, then done: @escaping () -> Void) {
+        if WCSession.default.activationState == .activated || tries <= 0 {
+            send(["type": "answer", "action": action, "bond": bond])
+            done()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            self.answerNotification(action, bond: bond, tries: tries - 1, then: done)
+        }
     }
 
     /// Tells the phone the watch is (or isn't) standing in for the bracelet.

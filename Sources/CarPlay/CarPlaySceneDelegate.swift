@@ -99,16 +99,19 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     // MARK: - Answering
 
-    /// One screen, three big buttons: Kiss back, Send a touch, Send my heartbeat.
+    /// One screen of big buttons: Kiss back, Send a touch, Send my heartbeat. A partner on the
+    /// original app has no Kiss back (a kiss can't reach them). `done` is what the confirmation
+    /// says, worked out once the send has finished.
     private func answer(bondID: String, name: String, line: String?) {
         let items = [CPInformationItem(title: name, detail: line ?? "Thinking of \(name)?")]
-        func button(_ title: String, _ done: String, _ send: @escaping (AppModel) async -> Bool) -> CPTextButton {
+        func button(_ title: String, _ done: @escaping (AppModel) -> String,
+                    _ send: @escaping (AppModel) async -> Bool) -> CPTextButton {
             CPTextButton(title: title, textStyle: .normal) { [weak self] _ in
                 guard let self, let model = self.model else { return }
                 Task { @MainActor in
                     let ok = await send(model)
                     self.interface?.popToRootTemplate(animated: true, completion: nil)
-                    let alert = CPAlertTemplate(titleVariants: [ok ? done : "Couldn't send. Try again in a moment."],
+                    let alert = CPAlertTemplate(titleVariants: [ok ? done(model) : "Couldn't send. Try again in a moment."],
                                                 actions: [CPAlertAction(title: "OK", style: .default) { [weak self] _ in
                                                     self?.interface?.dismissTemplate(animated: true, completion: nil)
                                                 }])
@@ -118,14 +121,19 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 }
             }
         }
-        let template = CPInformationTemplate(title: name, layout: .leading, items: items, actions: [
-            button("💋 Kiss back", "Kiss sent to \(name) 💋") { await $0.sendKiss(toBondID: bondID) },
-            button("❤️ Send a touch", "Touch sent to \(name) ❤️") { await $0.sendQuickTouch(toBondID: bondID) },
-            button("💓 My heartbeat", "Heartbeat sent to \(name) 💓") { model in
-                model.selectedPartnerID = bondID
-                return await model.sendHeartbeat() != nil
-            },
-        ])
+        var actions = [
+            button("❤️ Send a touch", { _ in "Touch sent to \(name) ❤️" }) { await $0.sendQuickTouch(toBondID: bondID) },
+            // To this partner, without changing who is selected in the app.
+            button("💓 My heartbeat", { _ in "Heartbeat sent to \(name) 💓" }) { await $0.sendHeartbeat(toBondID: bondID) != nil },
+        ]
+        if model?.partners.first(where: { $0.id == bondID })?.bond.legacy != true {
+            // Their phone has Kiss notifications switched off (a build from before they couldn't
+            // be): the kiss reaches their app with no banner or sound, so the driver is told.
+            actions.insert(button("💋 Kiss back", {
+                $0.kissMuted(bondID) ? "Kiss sent. \(name) has Kiss notifications off." : "Kiss sent to \(name) 💋"
+            }) { await $0.sendKiss(toBondID: bondID) }, at: 0)
+        }
+        let template = CPInformationTemplate(title: name, layout: .leading, items: items, actions: actions)
         interface?.pushTemplate(template, animated: true, completion: nil)
     }
 }

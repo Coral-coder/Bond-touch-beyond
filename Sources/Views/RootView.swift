@@ -25,6 +25,10 @@ struct RootView: View {
     /// Regular width only happens on iPhone Duo's open screen (every iPhone is compact in
     /// portrait, and the app stays portrait elsewhere). The Duo-only fit below keys off it.
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The side the system puts its own bars on (iPhone Duo's small screen), or nil, as on every
+    /// other iPhone. That screen keeps the column out of the safe area too, so the app stopped
+    /// short of it and left an empty strip; the Duo-only fit below covers it as well.
+    @State private var barEdge: HorizontalEdge?
     /// Bumped to start a tab's navigation afresh, so a tapped notification's screen opens from
     /// that tab's root rather than on top of whatever was open.
     @State private var stackReset = 0
@@ -41,8 +45,9 @@ struct RootView: View {
     var body: some View {
         ZStack {
             AppBackground()
-            content.modifier(DuoFullWidth(isDuo: sizeClass == .regular))
+            content.modifier(DuoFullWidth(isDuo: sizeClass == .regular || barEdge != nil))
         }
+        .background { BarEdgeReader(edge: $barEdge) }
         .modifier(ThemeFonts())
         .id(appStyle + paperInk + themeTints + "\(displayScale)")
         // System text styles (captions, titles) follow the display size too.
@@ -233,12 +238,43 @@ private struct DemoScreen: View {
     }
 }
 
-/// iPhone Duo's open screen only. Apple keeps the inner screen's status bar area, a column
+/// Reads where the system puts its bars on a side edge (iOS 27.1 and later; nil before, and on
+/// every iPhone that never puts them on a side).
+private struct BarEdgeReader: View {
+    @Binding var edge: HorizontalEdge?
+
+    var body: some View {
+        #if DUO_SDK
+        if #available(iOS 27.1, *) {
+            SystemBarEdge(edge: $edge)
+        } else {
+            Color.clear
+        }
+        #else
+        Color.clear
+        #endif
+    }
+}
+
+#if DUO_SDK
+@available(iOS 27.1, *)
+private struct SystemBarEdge: View {
+    @Binding var edge: HorizontalEdge?
+    @Environment(\.toolbarVerticalEdge) private var systemEdge
+
+    var body: some View {
+        Color.clear
+            .onChange(of: systemEdge, initial: true) { _, new in edge = new }
+    }
+}
+#endif
+
+/// iPhone Duo only: the open screen, and the small screen where the system's bars run down a
+/// side. Apple keeps the inner screen's status bar area, a column
 /// along one edge, out of the safe area, so the app stopped short of it and left an empty
 /// strip. The status bar is hidden, so the same screens and tab bar now run edge to edge
 /// across that column, and stay clear only of what really covers the screen there (the
-/// camera, reported as occlusion regions). Every other iPhone, the cover screen included,
-/// gets the view untouched.
+/// camera, reported as occlusion regions). Every other iPhone gets the view untouched.
 private struct DuoFullWidth: ViewModifier {
     let isDuo: Bool
     func body(content: Content) -> some View {

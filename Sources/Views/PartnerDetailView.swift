@@ -72,8 +72,7 @@ struct PartnerDetailView: View {
                         if let since = together.space(partner.id).togetherSince {
                             VStack(spacing: 8) {
                                 TogetherCounter(since: since)
-                                ForEach(together.space(partner.id).dates.filter { !$0.deleted }
-                                    .sorted { $0.daysUntil() < $1.daysUntil() }.prefix(2)) { SpecialDateRow(date: $0) }
+                                ForEach(together.space(partner.id).specialDatesInOrder().prefix(2)) { SpecialDateRow(date: $0) }
                             }
                             .padding(16).frame(maxWidth: .infinity).glass(cornerRadius: 22)
                         }

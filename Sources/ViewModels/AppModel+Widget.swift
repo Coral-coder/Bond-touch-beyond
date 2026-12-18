@@ -17,6 +17,8 @@ extension AppModel {
             $legacyMeanings.map { _ in () }.eraseToAnyPublisher(),
             $partnerPhotos.map { _ in () }.eraseToAnyPublisher(),
             store.$meanings.map { _ in () }.eraseToAnyPublisher(),
+            // An iCloud partner's Touch Language lives here (edits, deletes, the partner's copy).
+            store.$cloudMeanings.map { _ in () }.eraseToAnyPublisher(),
             $history.map { _ in () }.eraseToAnyPublisher(),
             together.$spaces.map { _ in () }.eraseToAnyPublisher(),
             $partnerWeather.map { _ in () }.eraseToAnyPublisher(),
@@ -54,7 +56,8 @@ extension AppModel {
                                       energy: m.battery, stress: m.stress, at: m.at)
             }
             let space = together.space(partner.id)
-            let next = space.dates.filter { !$0.deleted }.min { $0.daysUntil() < $1.daysUntil() }
+            // The soonest date still to come: not a deleted one, nor a one-time date that has passed.
+            let next = space.nextSpecialDate()
             if space.togetherSince != nil || next != nil {
                 snapshot.together = .init(since: space.togetherSince, nextTitle: next?.title, nextDate: next?.next(),
                                           nextIsBirthday: next?.kind == .birthday)
@@ -122,10 +125,13 @@ extension AppModel {
         return sent
     }
 
-    /// The meaning by its widget id: the loaded one, else the copy in the snapshot (the
-    /// original backend's meanings load only after the first sync).
+    /// The meaning by its widget id: the loaded one, else, for an original-app partner only,
+    /// the copy in the snapshot (the original backend's meanings load only after the first
+    /// sync). An iCloud partner's list is always loaded, so one missing from it was deleted
+    /// and must not be sent from an old snapshot.
     private func widgetMeaning(_ id: String, bond: Bond) -> TouchMeaning? {
         if let live = meanings(for: bond).first(where: { widgetID($0) == id }) { return live }
+        guard bond.legacy else { return nil }
         guard let snapshot = WidgetShared.loadSnapshot(), snapshot.partner?.id == bond.id,
               let m = snapshot.meanings.first(where: { $0.id == id }) else { return nil }
         var meaning = TouchMeaning(id: UUID(uuidString: m.id) ?? UUID(), label: m.label, emoji: m.emoji,

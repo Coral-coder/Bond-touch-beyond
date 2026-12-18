@@ -111,7 +111,7 @@ struct TogetherView: View {
     // MARK: Dates
 
     private var datesCard: some View {
-        let upcoming = space.dates.filter { !$0.deleted }.sorted { $0.daysUntil() < $1.daysUntil() }
+        let upcoming = space.specialDatesInOrder()
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Special dates").font(Theme.font(17, .heavy)).foregroundStyle(Theme.title)
@@ -302,6 +302,9 @@ struct TogetherView: View {
         let items = syncLive(space.agreements)
         let waiting = items.filter { !$0.agreed(me) }.count
         if waiting > 0 { return "\(waiting) waiting for you" }
+        // Agreed by me but not yet by them: not agreed until it's both of you.
+        let pending = items.filter { !$0.bothAgreed }.count
+        if pending > 0 { return "\(pending) pending" }
         return items.isEmpty ? "What you both agree" : "\(items.count) agreed"
     }
 
@@ -367,8 +370,10 @@ struct TogetherCounter: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            // Days from the start of the saved day, like the chip and the widget; the clock is
+            // simply the time of day now.
             let days = TogetherSpace.days(since: since, to: ctx.date)
-            let secs = Int(ctx.date.timeIntervalSince(since))
+            let clock = Calendar.current.dateComponents([.hour, .minute, .second], from: ctx.date)
             VStack(spacing: compact ? 1 : 4) {
                 Text(compact ? "Together \(days) days" : "Together for")
                     .font(Theme.font(compact ? 13 : 13, compact ? .heavy : .semibold))
@@ -376,7 +381,7 @@ struct TogetherCounter: View {
                 if !compact {
                     Text(TogetherSpace.durationText(since: since, to: ctx.date))
                         .font(Theme.font(22, .heavy)).foregroundStyle(Theme.title).multilineTextAlignment(.center)
-                    Text("\(days.formatted()) days · \(String(format: "%02d:%02d:%02d", (secs / 3600) % 24, (secs / 60) % 60, secs % 60))")
+                    Text("\(days.formatted()) days · \(String(format: "%02d:%02d:%02d", clock.hour ?? 0, clock.minute ?? 0, clock.second ?? 0))")
                         .font(Theme.font(14, .semibold)).monospacedDigit().foregroundStyle(Theme.accent)
                 }
             }
@@ -396,8 +401,7 @@ struct TogetherChip: View {
                 Image(systemName: "heart.fill").font(.system(size: Theme.s(10))).foregroundStyle(Theme.pink)
                 Text("\(TogetherSpace.days(since: since).formatted()) days together")
                     .font(Theme.font(12, .bold)).foregroundStyle(Theme.title)
-                if let next = together.space(model.selectedPartnerID).dates.filter({ !$0.deleted }).min(by: { $0.daysUntil() < $1.daysUntil() }),
-                   next.daysUntil() <= 30 {
+                if let next = together.space(model.selectedPartnerID).nextSpecialDate(), next.daysUntil() <= 30 {
                     Text("· \(next.title) \(next.daysUntil() == 0 ? "today" : "in \(next.daysUntil())d")")
                         .font(Theme.font(12, .semibold)).foregroundStyle(Theme.subtitle).lineLimit(1)
                 }
@@ -415,7 +419,7 @@ struct TogetherHomeCard: View {
 
     var body: some View {
         let space = together.space(model.selectedPartnerID)
-        let next = space.dates.filter { !$0.deleted }.min { $0.daysUntil() < $1.daysUntil() }
+        let next = space.nextSpecialDate()
         HStack(spacing: 12) {
             Image(systemName: "heart.fill").font(.system(size: Theme.s(22))).foregroundStyle(Theme.pink)
             VStack(alignment: .leading, spacing: 2) {
@@ -497,6 +501,7 @@ struct SpecialDateRow: View {
     let date: SpecialDate
     var body: some View {
         let days = date.daysUntil()
+        let passed = date.hasPassed()
         HStack(spacing: 12) {
             Image(systemName: date.kind.icon).font(.system(size: Theme.s(20)))
                 .foregroundStyle(date.kind == .birthday ? Theme.amber : Theme.pink).frame(width: 30)
@@ -506,8 +511,8 @@ struct SpecialDateRow: View {
                     .font(Theme.font(12)).foregroundStyle(Theme.subtitle)
             }
             Spacer()
-            Text(days == 0 ? "Today" : days == 1 ? "Tomorrow" : "\(days) days")
-                .font(Theme.font(13, .heavy)).foregroundStyle(days <= 7 ? Theme.accent : Theme.subtitle)
+            Text(passed ? "Passed" : days == 0 ? "Today" : days == 1 ? "Tomorrow" : "\(days) days")
+                .font(Theme.font(13, .heavy)).foregroundStyle(days <= 7 && !passed ? Theme.accent : Theme.subtitle)
         }
     }
 }
@@ -519,7 +524,7 @@ struct SpecialDatesView: View {
     @State private var adding = false
 
     var body: some View {
-        let dates = together.space(model.selectedPartnerID).dates.filter { !$0.deleted }.sorted { $0.daysUntil() < $1.daysUntil() }
+        let dates = together.space(model.selectedPartnerID).specialDatesInOrder()
         List {
             ForEach(dates) { d in
                 Button { editing = d } label: { SpecialDateRow(date: d) }
@@ -761,6 +766,10 @@ struct SharedNoteEditor: View {
 
     private func save() {
         guard loaded else { return }
+        // Only a change typed here counts: the fields also change when the note is opened and
+        // when the partner's edit comes in, and then they already match what's saved.
+        guard let n = together.space(model.selectedPartnerID).notes.first(where: { $0.id == noteID }),
+              n.title != title || n.body != text else { return }
         lastTyped = Date()
         together.edit(model.selectedPartnerID) { s in
             if let i = s.notes.firstIndex(where: { $0.id == noteID }), s.notes[i].title != title || s.notes[i].body != text {

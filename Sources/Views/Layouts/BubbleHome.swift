@@ -10,6 +10,9 @@ struct BubbleHome: View {
     @State private var partnerSheet = false
     @State private var compose = false
     @State private var history = false
+    /// Why a heartbeat couldn't be sent. Drawn here, over the bubbles: under the heartbeat
+    /// button itself, the bubble would clip it away.
+    @State private var heartNote: String?
 
     var body: some View {
         VStack(spacing: 6) {
@@ -43,7 +46,7 @@ struct BubbleHome: View {
                         }
 
                         bubble(at: (0.84, 0.33), size: w * 0.2, t: t, phase: 2.1, w: w, h: h) {
-                            HeartbeatButton(size: w * 0.16).clipShape(Circle())
+                            HeartbeatButton(size: w * 0.16, noteOut: $heartNote).clipShape(Circle())
                         }
 
                         bubble(at: (0.1, 0.37), size: w * 0.15, t: t, phase: 0.7, w: w, h: h) {
@@ -87,6 +90,15 @@ struct BubbleHome: View {
                                 }
                                 .buttonStyle(.plain).accessibilityLabel("Recent touches")
                             }
+                        }
+
+                        // Just under the heartbeat bubble, kept inside the screen's edge.
+                        if let heartNote {
+                            Text(heartNote).font(Theme.font(11, .semibold)).foregroundStyle(Theme.title)
+                                .fixedSize(horizontal: false, vertical: true).padding(8).glass(cornerRadius: 12)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                                .padding(.top, h * 0.33 + w * 0.1 + 12).padding(.trailing, 8)
+                                .allowsHitTesting(false)
                         }
                     }
                 }

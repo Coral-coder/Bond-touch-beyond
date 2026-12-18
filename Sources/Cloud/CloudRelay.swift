@@ -567,7 +567,11 @@ actor CloudRelay {
     /// Everything new from the partner since the last call: touches and chat from their rings,
     /// plus their heartbeat, presence and profile when those changed. One or two fetches by
     /// name — cheap enough to poll every few seconds.
-    func fetchNewEvents(bond: Bond, myUserID: String) async throws -> RelayEvents {
+    ///
+    /// With `holdMessages` the chat ring is left alone: nothing of it is fetched and its
+    /// cursor stays put, so the messages are still there for a later call. (While the iPhone
+    /// is locked the chat file and its photos can't be written, so they wait on the server.)
+    func fetchNewEvents(bond: Bond, myUserID: String, holdMessages: Bool = false) async throws -> RelayEvents {
         let code = bond.id
         var events = RelayEvents()
         let cursorRef = theirs(bond, "cur", .cursor), heartbeatRef = theirs(bond, "hb", .heartbeat)
@@ -624,11 +628,15 @@ actor CloudRelay {
         events.partnerSeenTouch = cursor.seenTouch
         events.partnerSeenMessage = cursor.seenMessage
         let touchRange = pendingRange(.touch, code: code, newest: cursor.touch)
-        let messageRange = pendingRange(.message, code: code, newest: cursor.message)
+        let messageRange = holdMessages ? nil : pendingRange(.message, code: code, newest: cursor.message)
         let touchRefs = touchRange.map { r in r.map { ($0, theirs(bond, "t-\(slot($0))", .touch)) } } ?? []
         let messageRefs = messageRange.map { r in r.map { ($0, theirs(bond, "m-\(slot($0))", .message)) } } ?? []
         if !touchRefs.isEmpty || !messageRefs.isEmpty {
-            let records = try await get(touchRefs.map(\.1) + messageRefs.map(\.1))
+            // If this read fails, what was read above still goes back: those records are already
+            // marked as seen, so throwing here would drop them and no later call would bring them
+            // back. The ring cursors stay where they were, so the next call fetches the same
+            // touches and messages again.
+            guard let records = try? await get(touchRefs.map(\.1) + messageRefs.map(\.1)) else { return events }
             let partnerID = "\(code)-\(Self.role(!bond.isOwner))"   // never equals our own id
             for (seq, r) in touchRefs {
                 // A slot holding a different number was overwritten (> 50 behind) — skip it.

@@ -9,6 +9,9 @@ enum TouchNotification {
     static let category = "TOUCH"
     /// A kiss or any other partner notification with no touch: the same buttons, no replay view.
     static let partnerCategory = "PARTNER"
+    /// The same two for a partner on the original app: no Kiss back (a kiss can't reach them).
+    static let originalCategory = "TOUCH_ORIGINAL"
+    static let originalPartnerCategory = "PARTNER_ORIGINAL"
     static let touchBackAction = "touch-back"
     static let heartbeatAction = "heartbeat"
     static let feelAgainAction = "feel-again"

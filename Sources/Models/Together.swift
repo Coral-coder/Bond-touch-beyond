@@ -103,9 +103,11 @@ struct TogetherSpace: Codable, Equatable {
         return byID.values.sorted { $0.created < $1.created }
     }
 
-    /// How long you've been together, as "1 year, 3 months, 12 days".
+    /// How long you've been together, as "1 year, 3 months, 12 days". Counted from the start of
+    /// the saved day to the start of today, like `days`, so every place shows the same count.
     static func durationText(since: Date, to now: Date = Date()) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: since, to: now)
+        let cal = Calendar.current
+        let c = cal.dateComponents([.year, .month, .day], from: cal.startOfDay(for: since), to: cal.startOfDay(for: now))
         var parts: [String] = []
         if let y = c.year, y > 0 { parts.append("\(y) year\(y == 1 ? "" : "s")") }
         if let m = c.month, m > 0 { parts.append("\(m) month\(m == 1 ? "" : "s")") }
@@ -118,6 +120,22 @@ struct TogetherSpace: Codable, Equatable {
     static func days(since: Date, to now: Date = Date()) -> Int {
         let cal = Calendar.current
         return cal.dateComponents([.day], from: cal.startOfDay(for: since), to: cal.startOfDay(for: now)).day ?? 0
+    }
+
+    /// The soonest special date still ahead (today counts). Deleted ones and one-time dates
+    /// that have passed are left out.
+    func nextSpecialDate(now: Date = Date()) -> SpecialDate? {
+        dates.filter { !$0.deleted && !$0.hasPassed(now) }
+            .min { $0.daysUntil(now) < $1.daysUntil(now) }
+    }
+
+    /// The special dates in the order a list shows them: the ones still ahead, soonest first,
+    /// then one-time dates that have passed, latest first.
+    func specialDatesInOrder(now: Date = Date()) -> [SpecialDate] {
+        let live = dates.filter { !$0.deleted }
+        let ahead = live.filter { !$0.hasPassed(now) }.sorted { $0.daysUntil(now) < $1.daysUntil(now) }
+        let passed = live.filter { $0.hasPassed(now) }.sorted { $0.date > $1.date }
+        return ahead + passed
     }
 }
 
@@ -184,6 +202,15 @@ struct SpecialDate: SyncItem, Equatable {
     }
 }
 
+extension SpecialDate {
+    /// A one-time date whose day is behind us. Yearly ones always come round again.
+    func hasPassed(_ now: Date = Date()) -> Bool {
+        guard !yearly else { return false }
+        let cal = Calendar.current
+        return cal.startOfDay(for: date) < cal.startOfDay(for: now)
+    }
+}
+
 /// Something one of you likes (or doesn't): "Favourite flowers — peonies".
 struct Preference: SyncItem, Equatable {
     var id = UUID()
@@ -231,8 +258,12 @@ struct ChessGame: Codable, Equatable {
         guard let a else { return b }
         guard let b else { return a }
         if a.id != b.id { return a.started >= b.started ? a : b }
-        if a.moves.count != b.moves.count { return a.moves.count > b.moves.count ? a : b }
-        return a.edited >= b.edited ? a : b
+        let aWins = a.moves.count != b.moves.count ? a.moves.count > b.moves.count : a.edited >= b.edited
+        var game = aWins ? a : b
+        // A resignation is kept even when the other phone moved before hearing of it, so both
+        // phones end on the same game whichever of them merges.
+        if game.resigned == nil { game.resigned = (aWins ? b : a).resigned }
+        return game
     }
 }
 
@@ -252,9 +283,15 @@ struct Whiteboard: Codable, Equatable {
     /// Strokes taken back with Undo (kept so the other copy drops them too).
     var removed: [UUID] = []
 
+    /// The order of `removed` means nothing, so two boards with the same ids in it are equal.
+    static func == (a: Whiteboard, b: Whiteboard) -> Bool {
+        a.clearedAt == b.clearedAt && a.strokes == b.strokes && Set(a.removed) == Set(b.removed)
+    }
+
     mutating func merge(_ other: Whiteboard) {
         clearedAt = max(clearedAt, other.clearedAt)
-        removed = Array(Set(removed + other.removed)).suffix(400).map { $0 }
+        // Sorted before the cap, so both phones keep the same ids whichever of them merges.
+        removed = Array(Set(removed + other.removed).sorted { $0.uuidString < $1.uuidString }.suffix(400))
         var seen = Set(strokes.map(\.id))
         for s in other.strokes where !seen.contains(s.id) { strokes.append(s); seen.insert(s.id) }
         let gone = Set(removed)

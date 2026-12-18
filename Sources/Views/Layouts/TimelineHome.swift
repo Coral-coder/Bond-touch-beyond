@@ -38,7 +38,11 @@ struct TimelineHome: View {
                             .shadow(color: Theme.accent, radius: 6)
                             .frame(maxHeight: .infinity)
                         VStack(spacing: 14) {
-                            if touches.isEmpty {
+                            if model.selectedPartner == nil {
+                                Button("Add a partner") { people = true }
+                                    .buttonStyle(AccentButtonStyle(height: 56))
+                                    .padding(.horizontal, 28).padding(.top, 40)
+                            } else if touches.isEmpty {
                                 Text("No touches yet today.").font(Theme.font(13)).foregroundStyle(Theme.subtitle)
                                     .padding(.top, 40).padding(8).glass(cornerRadius: 12)
                             }
@@ -57,6 +61,7 @@ struct TimelineHome: View {
                 .scrollIndicators(.hidden)
 
                 HStack(spacing: 10) {
+                    RoundIconButton(icon: "person.2.fill", label: "People", size: 54) { people = true }
                     HeartbeatButton(size: 54)
                     Button { compose = true } label: {
                         Image(systemName: "hand.tap.fill").font(.system(size: Theme.s(24), weight: .bold)).foregroundStyle(Theme.onAccent)

@@ -97,6 +97,7 @@ extension AppModel {
         var toAck: [(bondId: String, touchId: String)] = []
         var newTouches: [TouchMessage] = []
         let firstSync = !legacyPrimed
+        let emojis = BondBackend.meaningEmojis()
 
         for b in bonds {
             guard let id = b["bondId"] as? String else { continue }
@@ -125,17 +126,27 @@ extension AppModel {
                 loadPartnerPhoto(bondID: id, uid: (b["firebaseId"] as? String) ?? "",
                                  version: (profile["version"] as? NSNumber)?.int64Value ?? 0)
             }
-            // Keep the presence / location learned by the slower refreshes.
+            // Keep the presence / location learned by the slower refreshes (their phone
+            // battery lives in `presence`: dropping it here blanked it three syncs in four).
             let known = legacyPartners.first { $0.id == id }
-            partners.append(Partner(bond: bond, displayName: bond.partnerName, colorRGB: color,
-                                    online: known?.online ?? false, lastSeen: known?.lastSeen,
-                                    latitude: known?.latitude, longitude: known?.longitude))
+            var partner = Partner(bond: bond, displayName: bond.partnerName, colorRGB: color,
+                                  online: known?.online ?? false, lastSeen: known?.lastSeen,
+                                  latitude: known?.latitude, longitude: known?.longitude)
+            partner.presence = known?.presence
+            partners.append(partner)
 
             // A partner who is on iCloud with you syncs through iCloud only: ignore their
             // touches, meanings, greeting and encounter from the original backend.
             if migratedLegacyIDs.contains(id) { continue }
 
+            // The server keeps no emoji: put back the ones chosen on this phone, or every sync
+            // would wipe them.
             let meanings = ((b["meanings"] as? [[String: Any]]) ?? []).compactMap(BondBackend.meaning(from:))
+                .map { parsed -> TouchMeaning in
+                    var m = parsed
+                    if let sid = parsed.serverID, let emoji = emojis[sid] { m.emoji = emoji }
+                    return m
+                }
             legacyMeanings[id] = meanings
 
             if let msg = b["dashboardMessage"] as? String, !msg.isEmpty, store.greetings[id] != msg {
@@ -471,6 +482,8 @@ extension AppModel {
             let id = try await BondBackend.createMeaning(bondId: bond.id, meaning, bearer: token)
             var saved = meaning
             saved.serverID = id
+            // The server keeps no emoji: remember it on this phone for the syncs that follow.
+            if let id, !meaning.emoji.isEmpty { BondBackend.setMeaningEmoji(meaning.emoji, for: id) }
             legacyMeanings[bond.id, default: []].append(saved)
         } catch {
             statusLine = "Couldn't save touch: \(error.localizedDescription)"
@@ -482,6 +495,10 @@ extension AppModel {
     func updateMeaning(_ meaning: TouchMeaning) async {
         if let bond = selectedPartner?.bond, bond.legacy, let serverID = meaning.serverID {
             let before = legacyMeanings[bond.id]
+            // The server keeps no emoji: it's remembered on this phone (straight away, so a
+            // sync landing mid-save doesn't blank it) and put back on every sync.
+            let emojiBefore = BondBackend.meaningEmojis()[serverID] ?? ""
+            BondBackend.setMeaningEmoji(meaning.emoji, for: serverID)
             if let i = legacyMeanings[bond.id]?.firstIndex(where: { $0.serverID == serverID }) {
                 legacyMeanings[bond.id]?[i] = meaning
             }
@@ -490,6 +507,7 @@ extension AppModel {
                 try await BondBackend.updateMeaning(bondId: bond.id, meaningId: serverID, meaning, bearer: token)
             } catch {
                 legacyMeanings[bond.id] = before
+                BondBackend.setMeaningEmoji(emojiBefore, for: serverID)
                 statusLine = "Couldn't save touch: \(error.localizedDescription)"
             }
             return
@@ -521,6 +539,7 @@ extension AppModel {
             let token = try await legacyToken()
             try await BondBackend.deleteMeaning(bondId: bond.id, meaningId: serverID, bearer: token)
             legacyMeanings[bond.id]?.removeAll { $0.serverID == serverID }
+            BondBackend.setMeaningEmoji("", for: serverID)
         } catch {
             statusLine = "Couldn't delete touch: \(error.localizedDescription)"
         }

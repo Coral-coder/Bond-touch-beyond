@@ -17,7 +17,15 @@ struct DateRouletteView: View {
     private var ideas: [DateIdea] {
         let saved = together.space(id).dateIdeas
         if saved == nil {
-            return DateIdea.starters.map { DateIdea(text: $0.0, emoji: $0.1, cost: $0.2, athome: $0.3) }
+            // The starters get the same ids on every read and on every phone, and old dates: one
+            // picked before the list is first saved is still found, two phones saving them make
+            // the same items, and any real change to one wins when the copies merge.
+            return DateIdea.starters.enumerated().map { i, s in
+                DateIdea(id: TouchMessage.stableID(from: "date-idea-" + s.0),
+                         created: Date(timeIntervalSince1970: TimeInterval(i)),
+                         edited: Date(timeIntervalSince1970: 0),
+                         text: s.0, emoji: s.1, cost: s.2, athome: s.3)
+            }
         }
         return syncLive(saved)
     }

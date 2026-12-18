@@ -45,7 +45,7 @@ struct ChessView: View {
             HStack(spacing: 12) {
                 Button("New game") { confirmNew = true }.buttonStyle(GlassButtonStyle(height: 46))
                 Button("Resign") { confirmResign = true }.buttonStyle(GlassButtonStyle(height: 46))
-                    .disabled(game == nil || game?.resigned != nil || position.status == .checkmate)
+                    .disabled(game == nil || game?.resigned != nil || position.status == .checkmate || position.status == .stalemate)
             }
             Text("You play \(iAmWhite ? "white" : "black") · \(game?.moves.count ?? 0) moves")
                 .font(Theme.font(12)).foregroundStyle(Theme.subtitle)

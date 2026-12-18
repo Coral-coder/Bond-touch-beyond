@@ -84,7 +84,7 @@ struct BentoHome: View {
         if let since = together.space(p.id).togetherSince {
             VStack(spacing: 6) {
                 TogetherCounter(since: since)
-                if let next = together.space(p.id).dates.filter({ !$0.deleted }).min(by: { $0.daysUntil() < $1.daysUntil() }) {
+                if let next = together.space(p.id).nextSpecialDate() {
                     SpecialDateRow(date: next)
                 }
             }

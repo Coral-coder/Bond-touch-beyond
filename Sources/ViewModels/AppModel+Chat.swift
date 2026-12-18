@@ -201,12 +201,15 @@ extension AppModel {
 
     // MARK: - Sending
 
-    func sendChatText(_ text: String, toBondID: String? = nil) async {
+    /// Sends a text message. Returns false only when it wasn't sent, with `statusLine` saying
+    /// why, so the chat can show it (blank text has nothing to send and is not a failure).
+    @discardableResult
+    func sendChatText(_ text: String, toBondID: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return true }
         guard let bond = chatBond(for: toBondID ?? selectedPartnerID) else {
             statusLine = "Invite this partner to iCloud chat first."
-            return
+            return false
         }
         let msg = ChatMessage(bondID: bond.id, senderID: myUserID, kind: .text, text: trimmed,
                               colorRGB: store.profile.colorRGB)
@@ -215,19 +218,23 @@ extension AppModel {
             sent.ringSeq = try await relay.sendChat(msg, bond: bond)
             appendChat([sent], bondID: bond.id)
             await pushChat(bond)
+            return true
         } catch {
             statusLine = "Message failed: \(error.localizedDescription)"
+            return false
         }
     }
 
     /// Sends a photo (JPEG, already sized by `ChatPhoto.prepare`), sealed end to end, with an
-    /// optional view timer in seconds.
-    func sendChatImage(_ jpeg: Data, viewSeconds: Int? = nil, toBondID: String? = nil) async {
+    /// optional view timer in seconds. Returns false when it wasn't sent, with `statusLine`
+    /// saying why.
+    @discardableResult
+    func sendChatImage(_ jpeg: Data, viewSeconds: Int? = nil, toBondID: String? = nil) async -> Bool {
         guard let bond = chatBond(for: toBondID ?? selectedPartnerID) else {
             statusLine = "Invite this partner to iCloud chat first."
-            return
+            return false
         }
-        guard let file = ChatArchive.saveImage(jpeg) else { statusLine = "Couldn't save the photo."; return }
+        guard let file = ChatArchive.saveImage(jpeg) else { statusLine = "Couldn't save the photo."; return false }
         let msg = ChatMessage(bondID: bond.id, senderID: myUserID, kind: .image,
                               colorRGB: store.profile.colorRGB, imageFile: file,
                               viewSeconds: (viewSeconds ?? 0) > 0 ? viewSeconds : nil)
@@ -236,10 +243,12 @@ extension AppModel {
             sent.ringSeq = try await relay.sendChat(msg, bond: bond)
             appendChat([sent], bondID: bond.id)
             await pushChat(bond)
+            return true
         } catch {
             ChatArchive.deleteImage(file)
             statusLine = "Photo failed: \(error.localizedDescription)"
             NetLog.shared.log(.fail, "Chat photo failed (\(jpeg.count / 1024) KB)", error.localizedDescription)
+            return false
         }
     }
 

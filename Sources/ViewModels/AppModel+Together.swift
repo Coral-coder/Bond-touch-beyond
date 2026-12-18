@@ -12,13 +12,71 @@ final class TogetherStore: ObservableObject {
 
     /// Called (debounced) with a bond whose space or board changed here.
     var onLocalChange: ((String, _ space: Bool, _ board: Bool) -> Void)?
+    /// Called once the saved files have been read after a start with the iPhone locked.
+    var onFilesRead: (() -> Void)?
 
     private var pending: [String: (space: Bool, board: Bool)] = [:]
     private var flush: Task<Void, Never>?
 
+    /// False when the app was started with the iPhone locked (a push, the bracelet): the files
+    /// are closed then, by design. Until they've been read, once it's unlocked, nothing is
+    /// written to them, so a near-empty state never replaces what was saved.
+    private(set) var filesRead = true
+    /// A save that didn't reach its file (the iPhone locked later): done again once it's unlocked.
+    private var spacesUnsaved = false
+    private var boardsUnsaved = false
+    /// Bonds forgotten before the files were read: left out when they are.
+    private var forgotten: Set<String> = []
+    private var unlockWatch: NSObjectProtocol?
+
     init() {
-        spaces = Self.load([String: TogetherSpace].self, "together.json") ?? [:]
-        boards = Self.load([String: Whiteboard].self, "whiteboards.json") ?? [:]
+        filesRead = UIApplication.shared.isProtectedDataAvailable
+        if filesRead {
+            spaces = Self.load([String: TogetherSpace].self, "together.json") ?? [:]
+            boards = Self.load([String: Whiteboard].self, "whiteboards.json") ?? [:]
+        }
+        unlockWatch = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.filesOpened() }
+        }
+    }
+
+    /// The iPhone is unlocked, so the files can be opened. After a start while it was locked
+    /// they're read now, and what changed here meanwhile (a partner's update, say) is merged
+    /// into what was saved; otherwise a save that failed while it was locked is done again.
+    /// Does nothing when neither applies.
+    func filesOpened() {
+        guard !filesRead || spacesUnsaved || boardsUnsaved,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        guard !filesRead else {
+            if spacesUnsaved { saveSpaces() }
+            if boardsUnsaved { saveBoards() }
+            return
+        }
+        var allSpaces = Self.load([String: TogetherSpace].self, "together.json") ?? [:]
+        var allBoards = Self.load([String: Whiteboard].self, "whiteboards.json") ?? [:]
+        for id in forgotten { allSpaces[id] = nil; allBoards[id] = nil }
+        forgotten = []
+        for (id, mine) in spaces {
+            var s = allSpaces[id] ?? TogetherSpace()
+            s.merge(mine)
+            allSpaces[id] = s
+            // What was saved has something the copy in memory lacks: send it, as `mergeRemote` would.
+            if s != mine { schedule(id, space: true) }
+        }
+        for (id, mine) in boards {
+            var b = allBoards[id] ?? Whiteboard()
+            b.merge(mine)
+            allBoards[id] = b
+            if b != mine { schedule(id, board: true) }
+        }
+        spaces = allSpaces
+        boards = allBoards
+        filesRead = true
+        saveSpaces()
+        saveBoards()
+        onFilesRead?()
     }
 
     func space(_ bondID: String?) -> TogetherSpace { bondID.flatMap { spaces[$0] } ?? TogetherSpace() }
@@ -35,7 +93,7 @@ final class TogetherStore: ObservableObject {
         change(&s)
         guard s != spaces[bondID] else { return }
         spaces[bondID] = s
-        Self.save(spaces, "together.json")
+        saveSpaces()
         if let note { notes[bondID, default: []].append(note) }
         schedule(bondID, space: true)
     }
@@ -52,17 +110,18 @@ final class TogetherStore: ObservableObject {
         change(&b)
         guard b != boards[bondID] else { return }
         boards[bondID] = b
-        Self.save(boards, "whiteboards.json")
+        saveBoards()
         schedule(bondID, board: true)
     }
 
     /// Forgets the space and whiteboard shared with a partner (after unbonding).
     func remove(_ bondID: String) {
+        if !filesRead { forgotten.insert(bondID) }
         guard spaces[bondID] != nil || boards[bondID] != nil else { return }
         spaces[bondID] = nil
         boards[bondID] = nil
-        Self.save(spaces, "together.json")
-        Self.save(boards, "whiteboards.json")
+        saveSpaces()
+        saveBoards()
     }
 
     /// Merges the partner's copies in. Returns true when something here changed.
@@ -72,17 +131,38 @@ final class TogetherStore: ObservableObject {
         if let remote {
             var s = space(bondID)
             s.merge(remote)
-            if s != spaces[bondID] { spaces[bondID] = s; Self.save(spaces, "together.json"); changed = true }
+            if s != spaces[bondID] { spaces[bondID] = s; saveSpaces(); changed = true }
             // If ours has something theirs lacks, send ours back so both end up the same.
             if s != remote { schedule(bondID, space: true) }
         }
         if let remoteBoard {
             var b = board(bondID)
             b.merge(remoteBoard)
-            if b != boards[bondID] { boards[bondID] = b; Self.save(boards, "whiteboards.json"); changed = true }
+            if b != boards[bondID] { boards[bondID] = b; saveBoards(); changed = true }
             if b != remoteBoard { schedule(bondID, board: true) }
         }
         return changed
+    }
+
+    // MARK: Unsent
+
+    /// What didn't reach iCloud (no signal, say), per bond, to be tried again. Kept in memory
+    /// only: it's there as long as the app runs.
+    private var unsent: [String: (space: Bool, board: Bool)] = [:]
+
+    var hasUnsent: Bool { !unsent.isEmpty }
+
+    /// Remembers that the space and/or the board for `bondID` still has to go up.
+    func markUnsent(_ bondID: String, space: Bool, board: Bool) {
+        guard space || board else { return }
+        let u = unsent[bondID] ?? (false, false)
+        unsent[bondID] = (u.space || space, u.board || board)
+    }
+
+    /// Everything waiting to be sent again, cleared: whoever takes it marks what fails again.
+    func takeUnsent() -> [String: (space: Bool, board: Bool)] {
+        defer { unsent = [:] }
+        return unsent
     }
 
     private func schedule(_ bondID: String, space: Bool = false, board: Bool = false) {
@@ -112,9 +192,26 @@ final class TogetherStore: ObservableObject {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    private static func save<T: Encodable>(_ value: T, _ name: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+    /// Saves the spaces: never before the files were read, and a save that fails is remembered.
+    private func saveSpaces() {
+        guard filesRead else { return }
+        spacesUnsaved = !Self.save(spaces, "together.json")
+    }
+
+    private func saveBoards() {
+        guard filesRead else { return }
+        boardsUnsaved = !Self.save(boards, "whiteboards.json")
+    }
+
+    /// True when the file was written (it can't be while the iPhone is locked).
+    private static func save<T: Encodable>(_ value: T, _ name: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        do {
+            try data.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
@@ -129,16 +226,36 @@ extension AppModel {
         together.onLocalChange = { [weak self] bondID, space, board in
             Task { await self?.uploadTogether(bondID, space: space, board: board) }
         }
+        // Started with the iPhone locked: the reminders are built once the saved spaces are read.
+        together.onFilesRead = { [weak self] in
+            Task { @MainActor in self?.scheduleDateReminders() }
+        }
         scheduleDateReminders()
     }
 
-    private func uploadTogether(_ bondID: String, space: Bool, board: Bool) async {
+    /// Sends the Us changes whose upload failed earlier (no signal, say) once more; whatever
+    /// fails again stays unsent for the next time. Called at the end of every refresh, so it
+    /// returns at once when nothing is waiting.
+    func retryUnsentTogether() async {
+        // Also the moment to read the saved files, should the unlock notice have been missed.
+        together.filesOpened()
+        guard together.hasUnsent else { return }
+        for (bondID, what) in together.takeUnsent() {
+            await uploadTogether(bondID, space: what.space, board: what.board, retry: true)
+        }
+    }
+
+    private func uploadTogether(_ bondID: String, space: Bool, board: Bool, retry: Bool = false) async {
         guard let partner = cloudPartners.first(where: { $0.id == bondID }) else { return }
+        // What still has to go up: when a send fails, that part is kept as unsent and tried
+        // again (`retryUnsentTogether`), so a change made with no signal isn't left behind.
+        var spaceLeft = space, boardLeft = board
         do {
-            if space { try await relay.sendSpace(together.space(bondID), bond: partner.bond) }
-            if board { try await relay.sendBoard(together.board(bondID), bond: partner.bond) }
+            if space { try await relay.sendSpace(together.space(bondID), bond: partner.bond); spaceLeft = false }
+            if board { try await relay.sendBoard(together.board(bondID), bond: partner.bond); boardLeft = false }
             // A visible notification for what changed (it also wakes their app to sync);
-            // otherwise just a silent nudge.
+            // otherwise just a silent nudge. The notes are taken only now that it has gone up,
+            // so a failed try doesn't lose them.
             let notes = together.takeNotes(bondID)
             if let last = notes.last {
                 await notifyPartner(bondID, notes.count > 1 ? "\(last) and \(notes.count - 1) more update\(notes.count == 2 ? "" : "s")" : last)
@@ -146,9 +263,12 @@ extension AppModel {
                 await APNsClient.shared.sendBackground(toDeviceToken: token, extra: ["bl": BondCrypto.locator(forCode: bondID), "us": 1])
             }
         } catch {
-            NetLog.shared.log(.fail, "iCloud: Us space not sent", error.localizedDescription)
+            together.markUnsent(bondID, space: spaceLeft, board: boardLeft)
+            // Logged the first time only, not at every try while there's no signal.
+            if !retry { NetLog.shared.log(.fail, "iCloud: Us space not sent", error.localizedDescription) }
         }
-        if space { scheduleDateReminders() }
+        // The reminders were rebuilt at the first try; another try changes nothing here.
+        if space, !retry { scheduleDateReminders() }
     }
 
     /// A notification on the partner's phone: "Sam added a to-do ✅". Never the content of
@@ -200,6 +320,9 @@ extension AppModel {
     /// Local reminders for every special date with every partner: on the day at 9:00 and
     /// (if set) some days before. Rebuilt whenever the dates change.
     func scheduleDateReminders() {
+        // Started with the iPhone locked: the saved spaces aren't read yet, and building from
+        // nothing would remove every reminder. They're built once the files are read.
+        guard together.filesRead else { return }
         let center = UNUserNotificationCenter.current()
         let names = Dictionary(partners.map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
         var requests: [UNNotificationRequest] = []

@@ -7,6 +7,14 @@ import StoreKit
 import SwiftUI
 import UIKit
 
+/// The user's own heartbeat on its way to a partner (see `AppModel.sendHeartbeat`).
+struct HeartbeatSend: Equatable {
+    var bondID: String
+    var bpm: Int
+    /// The send went through: from then the partner's bracelet beats for 5 s.
+    var delivered = false
+}
+
 /// Ties the iCloud relay, the bracelet, HealthKit, and local storage together, and owns
 /// the app state the views render. Supports multiple partners.
 @MainActor
@@ -104,6 +112,9 @@ final class AppModel: ObservableObject {
     /// Adds touches to the feed, skipping ones already present (the backends re-fetch on
     /// each launch), sorting by time, and saving to disk so the feed survives app updates.
     func recordTouches(_ touches: [TouchMessage]) {
+        // Started while the iPhone was locked, and it's unlocked by now: the saved feed is read
+        // first, so these are added to it and saved with it (see `loadArchivesIfNeeded`).
+        loadArchivesIfNeeded()
         var added = false
         for var t in touches where !historyIDs.contains(t.id) {
             if missedPending.remove(t.id) != nil { t.missed = true }
@@ -125,8 +136,14 @@ final class AppModel: ObservableObject {
     @Published var pendingInviteURL: URL?
     @Published var braceletState: BraceletState = .disconnected
     @Published var partnerHeartbeatActive = false
-    /// True for the 5 s while the user's own heartbeat is being sent.
+    /// True while the user's own heartbeat is on its way and, once it has gone through, for the
+    /// 5 s it beats on the partner's bracelet.
     @Published var sendingHeartbeat = false
+    /// That heartbeat: who it's for, its BPM, and whether the send has gone through (only
+    /// then is the partner's bracelet beating).
+    @Published var heartbeatSend: HeartbeatSend?
+    /// Counts heartbeat sends, so the end of one never clears the state of a newer one.
+    private var heartbeatSendCount = 0
     @Published private(set) var myUserID: String = ""
     @Published private(set) var ready = false
     /// nil when iCloud is usable; otherwise why it isn't, shown to the user. iCloud features
@@ -273,10 +290,19 @@ final class AppModel: ObservableObject {
     var activeBond: Bond? { selectedPartner?.bond }
 
     init() {
+        // Started while the iPhone is locked (a push, the bracelet, a location event): the feed
+        // and chat files can't be read yet. They're read once it's unlocked and merged with
+        // what arrived meanwhile (`loadArchivesIfNeeded`); until then nothing is saved over them.
+        archivesLoaded = UIApplication.shared.isProtectedDataAvailable
+        TouchArchive.loaded = archivesLoaded
+        ChatArchive.loaded = archivesLoaded
         messagesByBond = ChatArchive.load()
         // A send cut short by the app closing didn't finish.
         history = TouchArchive.load().map { var t = $0; if t.delivery == .sending { t.delivery = .failed }; return t }
         historyIDs = Set(history.map { $0.id })
+        NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
+            .sink { [weak self] _ in Task { @MainActor in self?.protectedDataBecameAvailable() } }
+            .store(in: &statusWatch)
         bracelet.$state.receive(on: DispatchQueue.main).assign(to: &$braceletState)
         bracelet.$heartbeatActive.receive(on: DispatchQueue.main).assign(to: &$partnerHeartbeatActive)
         location.onUpdate = { [weak self] fix in Task { @MainActor in await self?.broadcastLocation(fix) } }
@@ -289,6 +315,9 @@ final class AppModel: ObservableObject {
         bracelet.onLocalTap = { [weak self] pattern, generation, slotBondID in
             Task { @MainActor in
                 guard let self else { return }
+                // iOS can relaunch the app in the background for this very touch: the partners
+                // aren't loaded until start-up has run, so wait for one under way (never start one).
+                if let starting = self.bootstrapTask { await starting.value }
                 let target = slotBondID.flatMap { id in self.partners.contains { $0.id == id } ? id : nil }
                 await self.sendTouch(pattern: pattern, generation: generation,
                                      colorRGB: self.store.profile.colorRGB, toBondID: target)
@@ -367,6 +396,59 @@ final class AppModel: ObservableObject {
         startWidgetSync()
         recovery.start(bracelet)
         AppModel.shared = self
+    }
+
+    // MARK: - History files while the iPhone is locked
+
+    /// False while the saved feed and chats haven't been read: the app was started with the
+    /// iPhone locked, when their files (complete protection, by design) can't be opened.
+    private var archivesLoaded = true
+
+    /// Reads the saved feed and chats once the iPhone is unlocked, if that couldn't be done at
+    /// start, merges them with what arrived in memory meanwhile, and saves. Until then nothing
+    /// is written to either file (`TouchArchive.loaded`, `ChatArchive.loaded`), so a near-empty
+    /// state never replaces the real history.
+    private func loadArchivesIfNeeded() {
+        guard !archivesLoaded, UIApplication.shared.isProtectedDataAvailable else { return }
+        // Touches: the saved ones as they were (a send cut short by the app closing didn't
+        // finish), then the ones that arrived meanwhile and aren't among them.
+        let saved = TouchArchive.load().map { (touch: TouchMessage) -> TouchMessage in
+            var t = touch
+            if t.delivery == .sending { t.delivery = .failed }
+            return t
+        }
+        let savedIDs = Set(saved.map { $0.id })
+        var touches = TouchArchive.recent(saved + history.filter { !savedIDs.contains($0.id) })
+        touches.sort { $0.sentAt < $1.sentAt }
+        history = touches
+        historyIDs.formUnion(savedIDs)
+        // Chats: the same, per bond.
+        var chats = ChatArchive.load()
+        for (bondID, list) in messagesByBond {
+            let known = Set((chats[bondID] ?? []).map { $0.id })
+            let fresh = list.filter { !known.contains($0.id) }
+            guard !fresh.isEmpty else { continue }
+            var all = (chats[bondID] ?? []) + fresh
+            all.sort { $0.sentAt < $1.sentAt }
+            chats[bondID] = all
+        }
+        messagesByBond = chats
+        archivesLoaded = true
+        TouchArchive.loaded = true
+        ChatArchive.loaded = true
+        TouchArchive.save(history)
+        ChatArchive.save(messagesByBond)
+        NetLog.shared.log(.ok, "iPhone unlocked — history read and merged")
+    }
+
+    /// The iPhone was unlocked. A save made while it was locked didn't reach the files
+    /// (nothing was lost in memory), so both are saved now — after reading them first, if
+    /// the app was started while it was locked.
+    private func protectedDataBecameAvailable() {
+        guard archivesLoaded else { loadArchivesIfNeeded(); return }
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        TouchArchive.save(history)
+        ChatArchive.save(messagesByBond)
     }
 
     private var batteryAlerted = UserDefaults.standard.bool(forKey: "BondBatteryAlerted") {
@@ -469,8 +551,8 @@ final class AppModel: ObservableObject {
     /// touch, nothing on the bracelet. Sent from Matrix mode, it arrives in Matrix mode.
     @discardableResult
     func sendKiss(toBondID: String? = nil) async -> Bool {
-        if let toBondID { selectedPartnerID = toBondID }
-        guard let bond = activeBond else { statusLine = "Choose a partner first."; return false }
+        // To a given partner without selecting them: the screens stay on the partner they show.
+        guard let bond = bond(for: toBondID) else { statusLine = "Choose a partner first."; return false }
         guard !bond.legacy else { statusLine = "Kisses go to partners on iCloud."; return false }
         guard partnerPushTokens[bond.id]?.isEmpty == false else {
             statusLine = "Can't reach \(bond.partnerName)'s phone yet."; return false
@@ -482,6 +564,13 @@ final class AppModel: ObservableObject {
         noteContact(bondID: bond.id, mine: true)
         haptics.sent()
         return true
+    }
+
+    /// Whether this partner's last status lists Kiss notifications as switched off (a build
+    /// from before they couldn't be). A kiss still reaches their app, with no banner or
+    /// sound, so the sender is told.
+    func kissMuted(_ bondID: String) -> Bool {
+        partners.first(where: { $0.id == bondID })?.presence?.muted?.contains("k") == true
     }
 
     /// An iCloud partner, showing their last report (kept on this phone) until a new one comes in.
@@ -529,14 +618,17 @@ final class AppModel: ObservableObject {
         if !ready { await bootstrap() }
         let bondID = userInfo[TouchNotification.Key.bond] as? String
             ?? (userInfo["bl"] as? String).flatMap { locator in partners.first { BondCrypto.locator(forCode: $0.id) == locator }?.id }
-        guard let bondID, partners.contains(where: { $0.id == bondID }) else { return }
+        guard let bondID, let partner = partners.first(where: { $0.id == bondID }) else { return }
         if action == TouchNotification.kissBackAction {
+            // A notification delivered before Kiss back was taken off for partners on the
+            // original app can still offer it: a kiss can't reach them, so nothing happens.
+            guard !partner.bond.legacy else { return }
             await sendKiss(toBondID: bondID)
         } else if action == TouchNotification.touchBackAction {
             await sendQuickTouch(toBondID: bondID)
         } else {
-            selectedPartnerID = bondID
-            await sendHeartbeat()
+            // To the partner it came from, without selecting them.
+            await sendHeartbeat(toBondID: bondID)
         }
     }
 
@@ -628,6 +720,9 @@ final class AppModel: ObservableObject {
     func setActive(_ active: Bool) async {
         location.setBackground(!active)
         if active {
+            // On screen means unlocked: read the saved history first, if the app was started
+            // while the iPhone was locked (in case the unlock notice hasn't come yet).
+            loadArchivesIfNeeded()
             // Private Space messages and photos are kept 72 hours.
             var chats = messagesByBond
             if ChatArchive.expire(&chats) { messagesByBond = chats; ChatArchive.save(chats) }
@@ -1086,22 +1181,22 @@ final class AppModel: ObservableObject {
                      extra more: [String: Any] = [:]) async {
         guard let token = partnerPushTokens[bondID], !token.isEmpty else { return }
         let locator = BondCrypto.locator(forCode: bondID)
-        // They've switched this kind of notification off: a silent push, so their phone
-        // still picks it up right away, with no banner or sound.
-        if partners.first(where: { $0.id == bondID })?.presence?.muted?.contains(group) == true {
-            var extra: [String: Any] = ["bl": locator]
-            if let touch, let sealed = BondCrypto.seal(touch, code: bondID) { extra["bt"] = sealed.base64EncodedString() }
-            _ = await APNsClient.shared.sendBackground(toDeviceToken: token, extra: extra)
-            return
-        }
-        // Their bracelet is connected → it plays the touch; don't buzz their phone too.
-        let silent = partnerBraceletConnected[bondID] == true
         // "g": the kind, so an open app can tell a chat message from everything else.
         // "sn": the sender's name, so their phone shows it as a message from them (and Siri
         // and CarPlay say who it's from).
         var extra: [String: Any] = more.merging(["bl": locator, "g": group,
                                                  "sn": store.profile.name.isEmpty ? "Someone" : store.profile.name]) { $1 }
         if let touch, let sealed = BondCrypto.seal(touch, code: bondID) { extra["bt"] = sealed.base64EncodedString() }
+        // They've switched this kind of notification off: a silent push, so their phone
+        // still picks it up right away, with no banner or sound. It carries the same data as
+        // the banner would — a kiss exists only in its push, and without its kind their app
+        // couldn't tell it was one.
+        if partners.first(where: { $0.id == bondID })?.presence?.muted?.contains(group) == true {
+            _ = await APNsClient.shared.sendBackground(toDeviceToken: token, extra: extra)
+            return
+        }
+        // Their bracelet is connected → it plays the touch; don't buzz their phone too.
+        let silent = partnerBraceletConnected[bondID] == true
         await APNsClient.shared.send(toDeviceToken: token, title: title, body: body, silent: silent,
                                      sound: sound, collapseID: "\(group)-\(locator.prefix(16))",
                                      category: touch == nil ? TouchNotification.partnerCategory : TouchNotification.category,
@@ -1229,10 +1324,18 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-        for index in cloudPartners.indices {
-            let partner = cloudPartners[index]
-            guard let events = try? await relay.fetchNewEvents(bond: partner.bond, myUserID: myUserID) else { continue }
-            guard index < cloudPartners.count, cloudPartners[index].id == partner.id else { continue }
+        // Over a snapshot of ids: each pass waits on iCloud, and a partner can be removed (or
+        // the list reordered) meanwhile, so they're looked up again after the wait.
+        for partnerID in cloudPartners.map({ $0.id }) {
+            guard let partner = cloudPartners.first(where: { $0.id == partnerID }) else { continue }
+            // Private Space can't be saved while the iPhone is locked (its files are closed
+            // then, by design), so chat waits on the server until it's unlocked. Touches are
+            // still fetched: playing them on the bracelet is the point.
+            loadArchivesIfNeeded()
+            let locked = !UIApplication.shared.isProtectedDataAvailable
+            guard let events = try? await relay.fetchNewEvents(bond: partner.bond, myUserID: myUserID,
+                                                               holdMessages: locked) else { continue }
+            guard let index = cloudPartners.firstIndex(where: { $0.id == partnerID }) else { continue }
             recordTouches(events.touches.map { var t = $0; t.bondID = partner.id; return t })
             if !events.touches.isEmpty {
                 NetLog.shared.log(.recv, "Received \(events.touches.count) touch(es) ← \(partner.displayName) (iCloud)")
@@ -1284,17 +1387,22 @@ final class AppModel: ObservableObject {
         // group items the same in every pair space of a group.
         await refreshStandLinks()
         syncStandGroups()
+        // Us changes whose upload failed earlier go out again (nothing to do when none wait).
+        await retryUnsentTogether()
     }
 
     // MARK: - Heartbeat (a button press sends 5 s of your heartbeat)
 
-    /// Sends the user's current heartbeat to the selected partner, once: their bracelet
-    /// beats at that rate for 5 seconds. iCloud partners get a heartbeat record; a partner
-    /// on the original app gets it as a touch in the same rhythm.
+    /// Sends the user's current heartbeat to a partner (the selected one when `toBondID` is
+    /// nil, and without changing who is selected), once: their bracelet beats at that rate
+    /// for 5 seconds. iCloud partners get a heartbeat record; a partner on the original app
+    /// gets it as a touch in the same rhythm.
+    /// `heartbeatSend` says how far it is: on its way, then (only once the send went through)
+    /// beating for 5 s. A send that fails ends it at once.
     /// Returns the BPM sent, or nil (with `statusLine` explaining why) when it couldn't.
     @discardableResult
-    func sendHeartbeat() async -> Int? {
-        guard let bond = activeBond else { statusLine = "Choose a partner first."; return nil }
+    func sendHeartbeat(toBondID: String? = nil) async -> Int? {
+        guard let bond = bond(for: toBondID) else { statusLine = "Choose a partner first."; return nil }
         await heart.requestAuthorization()
         guard heart.authorized else {
             statusLine = "Allow heart-rate access in Health to send your heartbeat."
@@ -1304,20 +1412,37 @@ final class AppModel: ObservableObject {
             statusLine = "No recent heart rate. Wear your Apple Watch, then try again."
             return nil
         }
+        heartbeatSendCount += 1
+        let this = heartbeatSendCount
         sendingHeartbeat = true
+        heartbeatSend = HeartbeatSend(bondID: bond.id, bpm: bpm)
         statusLine = ""
-        defer { Task { @MainActor in try? await Task.sleep(nanoseconds: 5_000_000_000); self.sendingHeartbeat = false } }
         // It goes as a touch tagged with the BPM: over iCloud the EKG itself (in the touch ring
         // and inside the push, so it plays right away and shows in history on both phones);
         // to an original-app partner, a press per beat (their app only knows touches).
+        let sent: Bool
         if bond.legacy {
-            await sendTouch(pattern: EKG.onOff(bpm: bpm), generation: 2, colorRGB: EKG.colorRGB,
-                            toBondID: bond.id, matchMeaning: false, heartbeatBPM: bpm)
+            sent = await sendTouch(pattern: EKG.onOff(bpm: bpm), generation: 2, colorRGB: EKG.colorRGB,
+                                   toBondID: bond.id, matchMeaning: false, heartbeatBPM: bpm)
         } else {
-            await sendTouch(pattern: EKG.samples(bpm: bpm), generation: 3, colorRGB: EKG.colorRGB,
-                            toBondID: bond.id, matchMeaning: false, heartbeatBPM: bpm)
+            sent = await sendTouch(pattern: EKG.samples(bpm: bpm), generation: 3, colorRGB: EKG.colorRGB,
+                                   toBondID: bond.id, matchMeaning: false, heartbeatBPM: bpm)
         }
-        if statusLine.hasPrefix("Send failed") { statusLine = "Heartbeat " + statusLine.lowercased(); return nil }
+        guard sent else {
+            // Nothing is beating over there: stop at once and say why (a newer send keeps its own state).
+            if heartbeatSendCount == this { sendingHeartbeat = false; heartbeatSend = nil }
+            statusLine = statusLine.hasPrefix("Send failed") ? "Heartbeat " + statusLine.lowercased()
+                                                             : "Couldn't send your heartbeat."
+            return nil
+        }
+        // It went through: only from now does their bracelet beat, for 5 s.
+        if heartbeatSendCount == this {
+            heartbeatSend?.delivered = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if self.heartbeatSendCount == this { self.sendingHeartbeat = false; self.heartbeatSend = nil }
+            }
+        }
         return bpm
     }
 }

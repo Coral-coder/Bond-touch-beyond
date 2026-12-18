@@ -68,6 +68,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             UNNotificationCategory(identifier: TouchNotification.category, actions: [kissBack, touchBack, heartbeat],
                                    intentIdentifiers: ["INSendMessageIntent"], options: []),
             UNNotificationCategory(identifier: TouchNotification.partnerCategory, actions: [kissBack, touchBack, heartbeat],
+                                   intentIdentifiers: ["INSendMessageIntent"], options: []),
+            // A partner on the original app: the same, without Kiss back (a kiss can't reach them).
+            UNNotificationCategory(identifier: TouchNotification.originalCategory, actions: [touchBack, heartbeat],
+                                   intentIdentifiers: ["INSendMessageIntent"], options: []),
+            UNNotificationCategory(identifier: TouchNotification.originalPartnerCategory, actions: [touchBack, heartbeat],
                                    intentIdentifiers: ["INSendMessageIntent"], options: [])
         ])
         // Ask to show alert pushes (a partner's touch wakes the phone reliably as an alert);
@@ -109,17 +114,27 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 extension AppDelegate: UNUserNotificationCenterDelegate {
     /// With the app open, a partner's push is handled at once and nothing is shown — you're
     /// already here, playing a game or whatever else, and the touch plays on the bracelet (or
-    /// the phone's own vibration). The one exception: a chat message, unless that chat is the
-    /// one on screen.
+    /// the phone's own vibration). The exceptions: a chat message, unless that chat is the
+    /// one on screen, and this phone's own reminders (bracelet battery, dates, R.A.D.A.R.,
+    /// nudges, Where we stand), which pop up in the app like anywhere else.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
         let info = notification.request.content.userInfo
         let id = notification.request.identifier
+        // A partner's push — or, if not, a notification this phone made itself.
+        let isPush = notification.request.trigger is UNPushNotificationTrigger
+        let category = notification.request.content.categoryIdentifier
         return await MainActor.run {
-            Task { await self.model.handleRemoteNotification(info) }
+            // Only a push has something to play and sync; a local reminder doesn't start that.
+            if isPush { Task { await self.model.handleRemoteNotification(info) } }
             // Chat: kind "m" in the push, or the "m-<bond locator prefix>" id (push and local).
-            guard info["g"] as? String == "m" || id.hasPrefix("m-") else { return [] }
+            guard info["g"] as? String == "m" || id.hasPrefix("m-") else {
+                // This phone's own touch notification isn't shown either: the touch itself plays.
+                let localTouch = category == TouchNotification.category || category == TouchNotification.originalCategory
+                if isPush || localTouch { return [] }
+                return [.banner, .list, .sound]
+            }
             if let open = self.model.viewingChatBondID {
                 let locator = BondCrypto.locator(forCode: open)
                 if info["bl"] as? String == locator || id == "m-\(locator.prefix(16))" { return [] }

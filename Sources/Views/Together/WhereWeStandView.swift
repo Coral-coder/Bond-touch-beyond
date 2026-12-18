@@ -420,7 +420,15 @@ struct StandWishRow: View {
                 if mine || wish.both {
                     Menu {
                         Button("Remove", role: .destructive) {
-                            model.standEdit(scope, \.standWishes, \.standGroupWishes) { syncDelete(&$0, wish.id) }
+                            model.standEdit(scope, \.standWishes, \.standGroupWishes) { list in
+                                // A wish you both want is two records, one from each of you:
+                                // both go, or the other one would show in its place.
+                                var ids = [wish.id]
+                                if wish.both, let lib = wish.library {
+                                    ids += (list ?? []).filter { $0.both && $0.library == lib && !$0.deleted && $0.id != wish.id }.map(\.id)
+                                }
+                                for id in ids { syncDelete(&list, id) }
+                            }
                         }
                     } label: { Image(systemName: "ellipsis.circle").foregroundStyle(Theme.accent) }
                 }
@@ -669,8 +677,10 @@ struct StandPromiseEditor: View {
         let t = title.trimmingCharacters(in: .whitespaces)
         let day = hasDate ? Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: due) : nil
         if let old = draft.renewing {
+            // Its calendar entry, if it has one, moves with it (or goes, with no day any more).
+            model.moveStandPromiseOnCalendar(scope, old, title: t, due: day)
             model.standEdit(scope, note: "renewed a promise in Where we stand 🤝", \.standPromises, \.standGroupPromises) {
-                syncUpdate(&$0, old.id) { p in p.title = t; p.due = day; p.note = note }
+                syncUpdate(&$0, old.id) { p in p.title = t; p.due = day; p.note = note; if day == nil { p.event = nil } }
             }
         } else {
             var p = StandPromise(by: scope.me, title: t, due: day, note: note, wish: draft.wish ?? draft.changing?.wish,

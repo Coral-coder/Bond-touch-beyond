@@ -10,6 +10,14 @@ struct MyProfileView: View {
     @State private var about = AboutMe()
     @State private var adding: AboutMe.AboutItem?
     @State private var loaded = false
+    /// The name as typed. A blank name would send the whole app back to the Welcome screen (a
+    /// profile without one counts as not set up), so it only reaches the saved profile when
+    /// there's something in it; cleared, the saved name goes back to what it was before.
+    @State private var name = ""
+    @State private var nameBefore = ""
+    /// The profile as partners last got it from here (or as it was when the screen opened), so
+    /// leaving with an edit still waiting sends it at once.
+    @State private var sent: UserProfile?
 
     var body: some View {
         Form {
@@ -18,7 +26,7 @@ struct MyProfileView: View {
                     AvatarRing(name: store.profile.name, ringColor: Color(rgbInt: store.profile.colorRGB),
                                size: 64, photo: model.myPhoto)
                     VStack(alignment: .leading, spacing: 6) {
-                        TextField("Name", text: $store.profile.name)
+                        TextField("Name", text: $name)
                             .font(Theme.font(20, .heavy))
                         TextField("Pronouns (optional)", text: $about.pronouns)
                             .font(Theme.font(14)).foregroundStyle(Theme.subtitle)
@@ -86,9 +94,18 @@ struct MyProfileView: View {
             .presentationDetents([.medium])
         }
         .onAppear {
+            name = store.profile.name
+            nameBefore = store.profile.name
+            if !loaded { sent = store.profile }
             color = Color(rgbInt: store.profile.colorRGB)
             about = store.profile.about ?? AboutMe()
             loaded = true
+        }
+        .onChange(of: name) { typed in
+            guard loaded else { return }
+            let trimmed = typed.trimmingCharacters(in: .whitespaces)
+            let new = trimmed.isEmpty ? nameBefore : trimmed
+            if store.profile.name != new { store.profile.name = new }
         }
         .onChange(of: color) {
             store.profile.colorRGB = $0.rgbInt
@@ -100,7 +117,15 @@ struct MyProfileView: View {
             guard loaded else { return }
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
+            sent = store.profile
             await model.publishProfile()
+        }
+        // Leaving before they've settled: send them now, so the edit isn't lost.
+        .onDisappear {
+            guard loaded, store.profile != sent else { return }
+            sent = store.profile
+            let app = model
+            Task { await app.publishProfile() }
         }
     }
 }

@@ -17,10 +17,20 @@ final class WatchBridge: NSObject, WCSessionDelegate {
         self.model = model
         WCSession.default.delegate = self
         WCSession.default.activate()
-        Publishers.CombineLatest4(model.$cloudPartners, model.$legacyPartners,
-                                  model.$selectedPartnerID, model.$legacyMeanings)
+        // Everything `push` sends: partners, the selection, each partner's Touch Language (an
+        // iCloud partner's is kept in the store), recent touches and the touch window.
+        let changes: [AnyPublisher<Void, Never>] = [
+            model.$cloudPartners.map { _ in () }.eraseToAnyPublisher(),
+            model.$legacyPartners.map { _ in () }.eraseToAnyPublisher(),
+            model.$selectedPartnerID.map { _ in () }.eraseToAnyPublisher(),
+            model.$legacyMeanings.map { _ in () }.eraseToAnyPublisher(),
+            model.store.$cloudMeanings.map { _ in () }.eraseToAnyPublisher(),
+            model.$history.map { _ in () }.eraseToAnyPublisher(),
+            model.store.$touchWindowSeconds.map { _ in () }.eraseToAnyPublisher(),
+        ]
+        Publishers.MergeMany(changes)
             .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
-            .sink { [weak self] _ in Task { @MainActor in self?.push() } }
+            .sink { [weak self] in Task { @MainActor in self?.push() } }
             .store(in: &cancellables)
     }
 
@@ -145,9 +155,16 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                 let gen = (message["gen"] as? Int) ?? 3
                 // A saved meaning carries its id, so send it as a meaning (lights the partner's band).
                 if let sid = message["meaningId"] as? String, !sid.isEmpty {
-                    let m = TouchMeaning(label: (message["name"] as? String) ?? "Touch", emoji: "", colorRGB: start,
-                                         endColorRGB: end, pattern: pattern, serverID: sid, generation: gen)
-                    await model.sendMeaning(m, toBondID: bond)
+                    // The meaning as the phone has it, so it's logged with its emoji. The watch's
+                    // copy has none, so it's rebuilt from that only if the phone no longer has it.
+                    if let p = model.partners.first(where: { $0.id == bond }),
+                       let live = model.meanings(for: p.bond).first(where: { $0.serverID == sid }) {
+                        await model.sendMeaning(live, toBondID: bond)
+                    } else {
+                        let m = TouchMeaning(label: (message["name"] as? String) ?? "Touch", emoji: "", colorRGB: start,
+                                             endColorRGB: end, pattern: pattern, serverID: sid, generation: gen)
+                        await model.sendMeaning(m, toBondID: bond)
+                    }
                 } else if let name = message["name"] as? String,
                           let p = model.partners.first(where: { $0.id == bond }),
                           let m = model.meanings(for: p.bond).first(where: { $0.label == name }) {
@@ -165,6 +182,12 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                 if let bond = message["bond"] as? String, model.partners.contains(where: { $0.id == bond }) {
                     model.selectedPartnerID = bond
                 }
+            case "answer":
+                // A reply button on a touch notification (Kiss back, Send a touch, Send my
+                // heartbeat) that reached the watch app instead of the phone: answered here.
+                guard let action = message["action"] as? String, let bond = message["bond"] as? String else { return }
+                let info: [String: Any] = [TouchNotification.Key.bond: bond]
+                await model.answerNotification(action: action, userInfo: info)
             default:
                 break
             }

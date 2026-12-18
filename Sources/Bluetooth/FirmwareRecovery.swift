@@ -42,6 +42,9 @@ final class FirmwareRecovery: NSObject, ObservableObject {
     private var controller: DFUServiceController?
     private var cancellable: AnyCancellable?
     private var attempts: [UUID: Int] = [:]
+    /// How many times in a row a bracelet is flashed without anyone asking. After that it
+    /// stays "failed" on screen until the person presses "Try again" (`tryAgain`).
+    private static let automaticTries = 3
 
     private static var dir: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -125,6 +128,8 @@ final class FirmwareRecovery: NSObject, ObservableObject {
         case .restarting, .flashing: return
         default: break
         }
+        // Asked for by the person: tries used up earlier don't count against this update.
+        attempts.removeAll()
         isUpdate = true
         guard bracelet.batteryAllowsUpdate else {
             phase = .failed(update.model, "Battery too low. Please charge your bracelet to install an update.")
@@ -155,7 +160,8 @@ final class FirmwareRecovery: NSObject, ObservableObject {
 
     /// Reflashes a bracelet found in update mode — automatically, with the firmware that
     /// matches its model (for an update we started, the built-in file for its generation
-    /// first). Each retry moves to the next candidate file.
+    /// first). Each retry moves to the next candidate file. After 3 tries in a row it stops
+    /// by itself and the failure stays on screen; "Try again" starts a new round (`tryAgain`).
     func recover(_ device: BraceletManager.DFUCandidate) {
         if case .flashing = phase { return }
         var model = device.model
@@ -168,7 +174,7 @@ final class FirmwareRecovery: NSObject, ObservableObject {
         isUpdate = intended != nil
         guard !files.isEmpty else { phase = .needsFirmware(model); return }
         let attempt = attempts[device.id, default: 0]
-        guard attempt < max(3, files.count * 2) else { return }
+        guard attempt < Self.automaticTries else { return }
         attempts[device.id] = attempt + 1
         guard let data = try? Data(contentsOf: files[attempt % files.count]),
               let firmware = try? DFUFirmware(zipFile: data) else {
@@ -191,6 +197,25 @@ final class FirmwareRecovery: NSObject, ObservableObject {
     func retrySoon() {
         bracelet?.dfuDevice = nil
         bracelet?.resumeAfterRecovery()
+    }
+
+    /// "Try again" on the failed banner. The app stops trying by itself after 3 tries, so
+    /// this is how the person asks for more. A bracelet in update mode that's in sight is
+    /// flashed again, with a new round of tries once its own are used up. An update that
+    /// never got as far as update mode (or whose bracelet is back as a bracelet) is started
+    /// over. A bracelet that isn't in sight is looked for again, so the repair starts when
+    /// it shows up. A bracelet that is connected and working is left alone.
+    func tryAgain() {
+        guard case .failed = phase, let bracelet else { return }
+        if let device = bracelet.dfuDevice {
+            if attempts[device.id, default: 0] >= Self.automaticTries { attempts[device.id] = nil }
+            recover(device)
+        } else if isUpdate, let update = bracelet.updateAvailable, intended == nil || bracelet.isReady {
+            startUpdate(update)
+        } else if bracelet.state != .connected {
+            attempts.removeAll()
+            bracelet.resumeAfterRecovery()
+        }
     }
 
     func dismiss() {
