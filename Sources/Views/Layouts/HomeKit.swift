@@ -237,6 +237,9 @@ struct HeartbeatButton: View {
     @EnvironmentObject var model: AppModel
     var size: CGFloat = 46
     var cornerRadius: CGFloat? = nil
+    /// Set by a layout that clips the button (Bubbles): the "couldn't send" note goes here for
+    /// the layout to draw, instead of below the button where it would be cut away.
+    var noteOut: Binding<String?>? = nil
     @State private var showHeart = false
     @State private var note: String?
 
@@ -255,9 +258,10 @@ struct HeartbeatButton: View {
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             Task {
                 if await model.sendHeartbeat() == nil {
-                    note = model.statusLine.isEmpty ? "Couldn't send your heartbeat." : model.statusLine
+                    let why = model.statusLine.isEmpty ? "Couldn't send your heartbeat." : model.statusLine
+                    if let noteOut { noteOut.wrappedValue = why } else { note = why }
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
-                    note = nil
+                    if let noteOut { noteOut.wrappedValue = nil } else { note = nil }
                 }
             }
         }

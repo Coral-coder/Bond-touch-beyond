@@ -26,25 +26,47 @@ extension AppModel {
         }
     }
 
-    /// Re-reads the body battery every 30 minutes; a sharp drop to very low tells partners
-    /// (at most every 6 hours).
+    /// Whether partners have been told about the low spell you're in, and when the last
+    /// "running on empty" went out. Kept across launches: held in memory alone, every fresh
+    /// start of the app told them again.
+    private static let lowAlertSentKey = "batteryLowAlertSent"
+    private static let lowAlertAtKey = "batteryLowAlertAt"
+
+    /// Re-reads the body battery every 30 minutes; a drop to very low tells partners once
+    /// (not again until it has clearly recovered, and never more than once in 6 hours).
     func refreshBatteryIfDue() async {
         guard Feature.stress.isOn, Date().timeIntervalSince(lastBatteryRead) > 30 * 60 else { return }
         // Locked phone: nothing read, so try again next time rather than in 30 minutes.
         guard await battery.refresh() else { return }
         lastBatteryRead = Date()
-        if let b = battery.bodyBattery, b < 15 {
-            await alertPartnersForCare("is running on empty 🪫 — some love would help 💛")
+        guard let b = battery.bodyBattery else { return }
+        let defaults = UserDefaults.standard
+        if b >= 25 {
+            // Clearly recovered (not just hovering around 15): the next drop tells them again.
+            defaults.set(false, forKey: Self.lowAlertSentKey)
+        } else if b < 15, !defaults.bool(forKey: Self.lowAlertSentKey) {
+            if await alertPartnersForCare("is running on empty 🪫 — some love would help 💛") {
+                defaults.set(true, forKey: Self.lowAlertSentKey)
+            }
         }
     }
 
-    private func alertPartnersForCare(_ text: String) async {
+    /// Returns whether the alert went out (it's held back when sharing is off, or too soon
+    /// after the last one).
+    @discardableResult
+    private func alertPartnersForCare(_ text: String) async -> Bool {
+        let low = text.contains("🪫")
+        // The low alert's 6-hour floor holds across launches too (`lastCareAlert` starts
+        // afresh each time the app does).
+        let lastLow = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: Self.lowAlertAtKey))
         guard Feature.stress.isOn, UserDefaults.standard.object(forKey: "shareMood") as? Bool ?? true,
-              Date().timeIntervalSince(lastCareAlert) > (text.contains("🪫") ? 6 * 3600 : 60) else { return }
+              Date().timeIntervalSince(low ? max(lastCareAlert, lastLow) : lastCareAlert) > (low ? 6 * 3600 : 60) else { return false }
         lastCareAlert = Date()
+        if low { UserDefaults.standard.set(lastCareAlert.timeIntervalSince1970, forKey: Self.lowAlertAtKey) }
         let me = store.profile.name.isEmpty ? "Your partner" : store.profile.name
         for p in cloudPartners {
             await pushPartner(bondID: p.id, title: "💛 \(me)", body: "\(me) \(text)", group: "c", sound: "default")
         }
+        return true
     }
 }

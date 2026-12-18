@@ -142,9 +142,14 @@ enum DailyQuestion {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// Same on both phones: picked from the date.
+    /// Same on both phones: picked from the calendar date itself (the day `key` names), not from
+    /// where that day starts on this phone, so two time zones get the same question on a date.
     static func question(for date: Date = Date()) -> String {
-        let days = Int(Calendar.current.startOfDay(for: date).timeIntervalSince1970 / 86_400)
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let day = utc.date(from: DateComponents(year: c.year, month: c.month, day: c.day)) ?? date
+        let days = Int(day.timeIntervalSince1970 / 86_400)
         return all[((days * 7) % all.count + all.count) % all.count]
     }
 

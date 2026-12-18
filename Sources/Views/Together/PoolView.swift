@@ -54,6 +54,7 @@ struct PoolView: View {
                 Text("Drag on the table to aim").font(Theme.font(12)).foregroundStyle(Theme.subtitle)
                 Spacer()
                 Button("New game") { confirmNew = true }.font(Theme.font(13, .bold)).foregroundStyle(Theme.accent)
+                    .disabled(animating)
             }
             Spacer(minLength: 0)
         }
@@ -170,25 +171,28 @@ struct PoolView: View {
     }
 
     private func shoot(_ s: Pool.State) {
+        // The partner this shot is for, taken now: saved at once, so leaving the screen or
+        // switching partner while it plays can't lose it or put it in another game.
+        let bond = bondID
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         let run = Pool.simulate(s.balls, angle: angle, power: power)
         let end = run.frames.last ?? s.balls
         let shot = Pool.Shot(by: me, angle: angle, power: power, start: Pool.encode(s.balls), end: Pool.encode(end),
                              potted: run.potted, firstHit: run.firstHit, scratch: run.potted.contains(0) || run.firstHit == nil)
-        seenShots = shots.count + 1
-        play(run.frames)
         let after = Pool.state(shots + [shot])
         let note = after.winner.map { $0 == me ? "won at pool 🎱🏆" : "potted the 8 too early 🎱 — you win" }
             ?? ((after.aToShoot ? "A" : "B") == me ? nil : "took their shot 🎱 — your turn")
         let encoded = (try? JSONEncoder().encode(shot)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(run.frames.count) / 60 + 0.2) {
-            together.edit(bondID, note: note) { sp in
-                if sp.pool == nil { sp.pool = ChessGame() }
-                sp.pool?.moves.append(encoded)
-                sp.pool?.edited = Date()
-            }
-            aimAtNearest(after)
+        // Counted as seen before it's saved, so it isn't replayed as if the partner had shot.
+        // It plays from the frames worked out here; when they end, the table shows the saved layout.
+        seenShots = shots.count + 1
+        play(run.frames)
+        together.edit(bond, note: note) { sp in
+            if sp.pool == nil { sp.pool = ChessGame() }
+            sp.pool?.moves.append(encoded)
+            sp.pool?.edited = Date()
         }
+        aimAtNearest(after)
     }
 
     private func play(_ f: [Pool.Rack]) {
@@ -202,8 +206,9 @@ struct PoolView: View {
     }
 
     private func status(_ s: Pool.State, myTurn: Bool) -> String {
-        if let w = s.winner { return w == me ? "You win!" : "\(model.selectedPartner?.displayName ?? "They") won" }
+        // The shot is saved as it starts, so the result waits until the balls stop.
         if animating { return "…" }
+        if let w = s.winner { return w == me ? "You win!" : "\(model.selectedPartner?.displayName ?? "They") won" }
         if myTurn { return s.lastShot?.scratch == true && s.lastShot?.by != me ? "Ball in hand — your shot" : "Your shot" }
         return "Waiting for \(model.selectedPartner?.displayName ?? "them")…"
     }

@@ -11,7 +11,7 @@ struct WhatsNewView: View {
     enum Go {
         case route(AppRoute)        // a tab, or a part of Us
         case partner                // the selected partner's page
-        case people, profile, notifications, totwoo, themes, displaySize
+        case people, profile, notifications, themes, displaySize
     }
 
     struct Item: Identifiable {
@@ -110,8 +110,6 @@ struct WhatsNewView: View {
                  detail: "Tap a partner's pulse to feel it on your bracelet, phone and watch.", go: .partner),
             Item(icon: "textformat.size", title: "Display size",
                  detail: "Everything is a little smaller by default; Settings → Display size has Smaller, Small and Standard.", go: .displaySize),
-            Item(icon: "sparkles", title: "totwoo jewellery",
-                 detail: "Pair a totwoo piece and your partners' touches light it in their colour.", go: .totwoo),
         ]),
         Section(title: "Build 70", items: [
             Item(icon: "bolt.horizontal.fill", title: "Lighter syncing with Android partners",
@@ -329,7 +327,6 @@ struct WhatsNewView: View {
         case .people: PeopleView().navigationTitle("My people")
         case .profile: MyProfileView().screenBackground()
         case .notifications: NotificationSettingsView().screenBackground()
-        case .totwoo: TotwooView().screenBackground()
         case .themes:
             ScrollView { ThemePickerCard().padding(16) }
                 .screenBackground().navigationTitle("Themes")

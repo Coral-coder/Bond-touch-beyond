@@ -243,13 +243,20 @@ struct VFDScreens {
         // Touch, kiss, heartbeat.
         let id = p.id, name = p.displayName.uppercased()
         let gap = 3, bw = (W - gap * 2) / 3
+        // What the banner has left for the name when it says their kisses are muted: the name
+        // is cut to this, so "MUTED" always shows.
+        let nameRoom = W - 4 - VFDBuffer.width("KISS SENT.  HAS KISSES MUTED") - 1
         let actions: [(String, () -> Void)] = [
             ("TOUCH", { Task { let ok = await model.sendQuickTouch(toBondID: id); ui.say(ok ? "TOUCH SENT TO \(name) ♥" : "COULDN'T SEND. TRY AGAIN", alarm: !ok) } }),
-            ("KISS", { Task { let ok = await model.sendKiss(toBondID: id); ui.say(ok ? "KISS SENT TO \(name)" : "COULDN'T SEND. TRY AGAIN", alarm: !ok) } }),
+            ("KISS", { Task {
+                let ok = await model.sendKiss(toBondID: id)
+                // Their phone has Kiss notifications off: it arrives with no banner or sound, so say so.
+                let sent = model.kissMuted(id) ? "KISS SENT. \(VFDBuffer.fit(name, nameRoom)) HAS KISSES MUTED" : "KISS SENT TO \(name)"
+                ui.say(ok ? sent : "COULDN'T SEND. TRY AGAIN", alarm: !ok)
+            } }),
             ("HEARTBEAT", {
-                model.selectedPartnerID = id
                 ui.say("READING YOUR HEARTBEAT…")
-                Task { let bpm = await model.sendHeartbeat(); ui.say(bpm.map { "HEARTBEAT SENT · \($0) BPM" } ?? "NO HEARTBEAT READING", alarm: bpm == nil) }
+                Task { let bpm = await model.sendHeartbeat(toBondID: id); ui.say(bpm.map { "HEARTBEAT SENT · \($0) BPM" } ?? "NO HEARTBEAT READING", alarm: bpm == nil) }
             }),
         ]
         for (i, a) in actions.enumerated() {
@@ -368,7 +375,8 @@ struct VFDScreens {
                 let a = model.standLatest(p.id, by: model.myRole(p.id)), them = model.standLatest(p.id, by: model.standThem(p.id))
                 let shape = StandAlignment.of(a, them)
                 badge = shape == .goodPlace ? "ALIGNED" : shape == .waiting ? "" : shape == .checkIn ? "CHECK IN" : ""
-                if model.standPromises(model.standScope(p.id)).contains(where: { $0.slipped }) { badge = "1 MISSED"; ink = V.alarm }
+                let missed = model.standPromises(model.standScope(p.id)).filter(\.slipped).count
+                if missed > 0 { badge = "\(missed) MISSED"; ink = V.alarm }
             }
             y = row(y, title, badge: badge, badgeInk: ink, lit: id == "stand") {
                 if id == "stand" { ui.push(.stand) } else { ui.sheet = .part(id) }
@@ -500,7 +508,7 @@ struct VFDScreens {
         for t in meanings {
             b.box(M, y, W, 15, V.dim)
             b.textFit(M + 4, y + 4, t.label.uppercased(), col(0.6) - M - 4, .small, V.text)
-            let fake = TouchMessage(senderID: "", pattern: t.pattern, colorRGB: t.colorRGB)
+            let fake = TouchMessage(senderID: "", pattern: t.pattern, generation: t.touchGeneration, colorRGB: t.colorRGB)
             b.chart(col(0.62), y + 2, M + W - 4 - col(0.62), 11, trace(fake), V.base, lo: 0, hi: 1)
             b.hit(M, y, W, 15) { ui.sheet = .meanings }
             y += 17
@@ -597,14 +605,18 @@ struct VFDScreens {
         b.text(M + 4, y + 4, "MESSAGE_", .small, V.dim)
         let id = p.id
         b.hit(M, y, W - sendW - photoW - 6, 15) {
-            ui.ask("Message \(p.displayName)", placeholder: "Message") { text in Task { await model.sendChatText(text, toBondID: id) } }
+            ui.ask("Message \(p.displayName)", placeholder: "Message") { text in
+                Task { if await model.sendChatText(text, toBondID: id) == false { ui.say("MESSAGE NOT SENT", alarm: true) } }
+            }
         }
         let px = M + W - sendW - photoW - 3
         b.box(px, y, photoW, 15, V.dim); b.textCenter(px, photoW, y + 4, "PHOTO", .small, V.base)
         b.hit(px, y, photoW, 15) { ui.sheet = .chat }
         b.fill(M + W - sendW, y, sendW, 15, V.base); b.textCenter(M + W - sendW, sendW, y + 4, "SEND", .small, V.off)
         b.hit(M + W - sendW, y, sendW, 15) {
-            ui.ask("Message \(p.displayName)", placeholder: "Message") { text in Task { await model.sendChatText(text, toBondID: id) } }
+            ui.ask("Message \(p.displayName)", placeholder: "Message") { text in
+                Task { if await model.sendChatText(text, toBondID: id) == false { ui.say("MESSAGE NOT SENT", alarm: true) } }
+            }
         }
         y += 16
         // Open at the newest message.

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The kinds of notification the app shows, each of which can be switched off in
-/// Settings → Notifications (all on by default).
+/// Settings → Notifications (all on by default), except Kisses (see `isOn`).
 ///
 /// Ones a partner's phone sends (touches, chat, Us updates…) are switched off at the source:
 /// the list of what's off travels in your sealed status, and their phone then sends a silent
@@ -22,7 +22,9 @@ enum NotificationKind: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var key: String { "notify.\(rawValue)" }
-    var isOn: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    /// Kisses can't be switched off: a kiss exists only in its push, so a silenced one was
+    /// lost. They count as on even if they were saved as off earlier.
+    var isOn: Bool { self == .kisses || UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 
     enum Section: String, CaseIterable { case partners = "From your partners", us = "Us", reminders = "Reminders", nudges = "Nudges" }
     var section: Section {
@@ -226,7 +228,8 @@ struct NotificationSettingsView: View {
         List {
             ForEach(NotificationKind.Section.allCases, id: \.self) { section in
                 Section {
-                    ForEach(NotificationKind.allCases.filter { $0.section == section && $0.isRelevant }) { kind in
+                    // Kisses have no switch: they can't be switched off.
+                    ForEach(NotificationKind.allCases.filter { $0.section == section && $0.isRelevant && $0 != .kisses }) { kind in
                         toggle(kind)
                     }
                 } header: {

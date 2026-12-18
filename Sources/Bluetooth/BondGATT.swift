@@ -260,10 +260,12 @@ enum BondGATT {
     }
 
     /// A touch to play (BleBondManagerV2Base.g). One colour: queued 0x26 frames (queue 1),
-    /// one per on/off pair, then `[0x32,0,0x11]`. A gradient: one 0x33 frame per 200 ms of
-    /// each on segment (the original's `0..n` loop, so n+1 frames) shading start→end, a
-    /// zero-colour 0x33 frame for each gap, then `[0x32,0,0x22]`. The mini always plays its
-    /// fixed pattern (BleBondManagerMini.g); an empty pattern falls back to it too.
+    /// one per on/off pair, then `[0x32,0,0x11]`. A gradient: 0x33 frames of up to 200 ms
+    /// that add up to exactly each on segment (the original's `0..n` loop sent n+1 frames of
+    /// 200 ms, so every press played longer than it was made), shading start→end, a
+    /// zero-colour 0x33 frame for each gap, then `[0x32,0,0x22]` (up to 256 steps). The mini
+    /// always plays its fixed pattern (BleBondManagerMini.g); an empty pattern falls back to
+    /// it too.
     static func v2TouchFrames(_ gen: BondGeneration, onOff raw: [Int], startRGB: Int, endRGB: Int,
                               strength: UInt8) -> [(CBUUID, Data)] {
         let list = gen == .mini || raw.isEmpty ? miniPattern : raw.map { max(0, $0) }
@@ -289,13 +291,18 @@ enum BondGATT {
         let total = Float(list.reduce(0, +))
         var elapsed: Float = 0
         var out: [(CBUUID, Data)] = []
-        for (i, ms) in list.enumerated() {
+        for (i, ms) in list.enumerated() where out.count < 255 {
             if i % 2 == 0 {
-                let steps = max(1, Int(Float(ms) / 200))
-                for _ in 0...steps {
+                // The press as frames that add up to exactly its length: 200 ms each and a
+                // shorter last one for the rest. A rest of 1–4 ms can't be a frame of its own
+                // (`safeMs`), so it joins the frame before it.
+                var left = ms
+                while left > 0, out.count < 255 {
+                    var step = min(200, left)
+                    if (1...4).contains(left - step) { step = left }
                     let rgb = blend(from, to, total > 0 ? min(1, elapsed / total) : 0)
-                    out.append(messageStep(rgb, strength: strength, brightness: 80, ms: 200))
-                    elapsed += 200
+                    out.append(messageStep(rgb, strength: strength, brightness: 80, ms: step))
+                    elapsed += Float(step); left -= step
                 }
             } else {
                 out.append(messageStep(0, strength: 0, brightness: 0, ms: ms))

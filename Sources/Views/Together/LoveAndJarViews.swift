@@ -49,6 +49,8 @@ struct LoveLanguageView: View {
             }
             TextField("What would you love more of?", text: $wish, axis: .vertical)
                 .font(Theme.font(14)).padding(10).glass(cornerRadius: 14)
+                // A new wish is something new to share. Sharing empties the field, which leaves it "Shared".
+                .onChange(of: wish) { w in if !w.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { saved = false } }
             Button(saved ? "Shared" : "Share with \(model.selectedPartner?.displayName ?? "your partner")") { save() }
                 .buttonStyle(AccentButtonStyle(height: 46)).disabled(saved)
         }

@@ -23,7 +23,8 @@ extension AppModel {
         }) { return }
 
         let content = UNMutableNotificationContent()
-        content.categoryIdentifier = TouchNotification.category
+        // A partner on the original app gets no Kiss back button: a kiss can't reach them.
+        content.categoryIdentifier = partner.bond.legacy ? TouchNotification.originalCategory : TouchNotification.category
         if let bpm = touch.heartbeatBPM {
             content.title = "\(partner.displayName)'s heartbeat"
             content.body = "💓 \(bpm) BPM"

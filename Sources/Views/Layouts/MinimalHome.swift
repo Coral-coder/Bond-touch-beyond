@@ -16,8 +16,11 @@ struct MinimalHome: View {
                     .font(Theme.font(15, .semibold)).foregroundStyle(Theme.subtitle)
                 Spacer()
                 PartnerBar()
+                HeartbeatButton(size: 48)
             }
             .padding(.horizontal, 28).padding(.top, 8)
+            // Above what follows, so the heartbeat's "couldn't send" note isn't drawn under it.
+            .zIndex(1)
 
             if let p = model.selectedPartner {
                 Button { partnerSheet = true } label: {

@@ -219,6 +219,20 @@ struct ChatPhotoViewer: View {
     }
 }
 
+/// Whether a photo is open full screen, told to Private Space by the screen that opened it
+/// (the chat or the gallery). The viewer reports a screenshot itself, so Private Space's own
+/// "took a screenshot" notice must not go out as well. Outside Private Space nobody listens.
+private struct PhotoViewerOpenKey: EnvironmentKey {
+    static let defaultValue: Binding<Bool> = .constant(false)
+}
+
+extension EnvironmentValues {
+    var photoViewerOpen: Binding<Bool> {
+        get { self[PhotoViewerOpenKey.self] }
+        set { self[PhotoViewerOpenKey.self] = newValue }
+    }
+}
+
 /// A timed photo in the chat or gallery before it's opened: locked, with its time.
 struct TimedPhotoTile: View {
     let message: ChatMessage

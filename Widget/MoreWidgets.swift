@@ -18,7 +18,8 @@ struct SnapshotProvider: TimelineProvider {
     }
 
     /// The app reloads the widgets when anything changes; one entry a day after midnight
-    /// keeps "days together" and "in N days" right on their own.
+    /// keeps "days together" and "in N days" right on their own. The snapshot's next date
+    /// stays as the app last wrote it, so the views hold its count at 0 once it has passed.
     func getTimeline(in context: Context, completion: @escaping (Timeline<SnapshotEntry>) -> Void) {
         let now = Date()
         let midnight = Calendar.current.startOfDay(for: now.addingTimeInterval(86_400)).addingTimeInterval(5)
@@ -48,6 +49,16 @@ private func daysUntil(_ d: Date, from now: Date) -> Int {
 private func daysSince(_ d: Date, to now: Date) -> Int {
     let cal = Calendar.current
     return cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day ?? 0
+}
+
+/// How far off the next special date is, for the Together widget (`short` on the Lock
+/// Screen): "today" on the day, "in N days" before it. The snapshot keeps a date that has
+/// passed until the app sets the next one; the count then stays at 0, never negative, and it
+/// no longer says "today".
+private func untilText(_ days: Int, short: Bool) -> String {
+    if days == 0 { return short ? "today" : "today 🎉" }
+    if days < 0 { return short ? "0d" : "· 0 days" }
+    return short ? "in \(days)d" : "in \(days) days"
 }
 
 /// The touch, drawn: its trace or taps, or a heartbeat's EKG.
@@ -185,7 +196,7 @@ struct TogetherWidgetView: View {
                 }
                 Text("with \(name)").font(.caption).lineLimit(1)
                 if let title = g?.nextTitle, let next {
-                    Text("\(g?.nextIsBirthday == true ? "🎂" : "💞") \(title) \(next == 0 ? "today" : "in \(next)d")")
+                    Text("\(g?.nextIsBirthday == true ? "🎂" : "💞") \(title) \(untilText(next, short: true))")
                         .font(.caption2).lineLimit(1)
                 }
             }
@@ -198,7 +209,7 @@ struct TogetherWidgetView: View {
                     .minimumScaleFactor(0.5).lineLimit(1)
                 Text("days with \(name)").font(Theme.font(12, .bold)).foregroundStyle(Theme.subtitle).lineLimit(1)
                 if let title = g?.nextTitle, let next {
-                    Text("\(title) \(next == 0 ? "today 🎉" : "in \(next) days")")
+                    Text("\(title) \(untilText(next, short: false))")
                         .font(Theme.font(11, .semibold)).foregroundStyle(Theme.accent).lineLimit(2)
                 }
             }
@@ -310,13 +321,6 @@ struct MoodWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: SnapshotEntry
 
-    private func ago(_ d: Date) -> String {
-        let mins = Int(entry.date.timeIntervalSince(d) / 60)
-        if mins < 60 { return mins <= 1 ? "just now" : "\(mins)m ago" }
-        if mins < 60 * 24 { return "\(mins / 60)h ago" }
-        return "\(mins / (60 * 24))d ago"
-    }
-
     private func energyColor(_ e: Int) -> Color { e >= 60 ? Theme.lime : e >= 30 ? Theme.amber : Theme.danger }
 
     var body: some View {
@@ -343,7 +347,10 @@ struct MoodWidgetView: View {
                 if let m {
                     Gauge(value: Double(m.energy), in: 0...100) { Text("Energy") }
                         .gaugeStyle(.accessoryLinearCapacity)
-                    Text("\(m.energy)% energy · \(ago(m.at))").font(.caption2).lineLimit(1)
+                    // The age counts up by itself (as the Last touch widget's time does); worked
+                    // out per timeline entry it stood still between the two entries a day.
+                    Text("\(m.energy)% energy · \(m.at, style: .relative) ago").font(.caption2).lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 } else {
                     Text("Not sharing their mood").font(.caption).lineLimit(1)
                 }
@@ -368,7 +375,8 @@ struct MoodWidgetView: View {
                         }
                     }
                     .frame(height: 10)
-                    Text(ago(m.at)).font(Theme.font(10)).foregroundStyle(Theme.subtitle)
+                    // Counts up by itself, as above.
+                    Text("\(m.at, style: .relative) ago").font(Theme.font(10)).foregroundStyle(Theme.subtitle)
                 } else {
                     Spacer(minLength: 0)
                     Image(systemName: "face.smiling").font(.system(size: 30)).foregroundStyle(Theme.subtitle)

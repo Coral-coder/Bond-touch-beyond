@@ -31,7 +31,9 @@ struct BackgammonPosition {
                 p.rolled = true
             } else if m.hasPrefix("m:") {
                 let ft = m.dropFirst(2).split(separator: "-").compactMap { Int($0) }
-                guard ft.count == 2, let move = p.legalMoves().first(where: { $0.from == ft[0] && $0.to == ft[1] }) else { break }
+                // Replayed by the plain rule: a stored game, or a partner on an older build, may
+                // hold a move the stricter `legalMoves` would no longer offer.
+                guard ft.count == 2, let move = p.singleMoves().first(where: { $0.from == ft[0] && $0.to == ft[1] }) else { break }
                 p.apply(move)
             } else if m == "e" {
                 p.endTurn()
@@ -57,11 +59,43 @@ struct BackgammonPosition {
         return !outside.contains { count($0) > 0 }
     }
 
-    /// Single-checker moves possible with any remaining die.
+    /// The moves that may be played now. Both dice (all four of a double) have to be played
+    /// when some order allows it, so only moves that start such a turn are offered; and when
+    /// just one die can be played at all, it has to be the higher one.
     func legalMoves() -> [Move] {
+        let first = singleMoves()
+        guard dice.count > 1, !first.isEmpty else { return first }
+        var reach: [Int] = []
+        for m in first {
+            var p = self
+            p.apply(m)
+            // Bearing off the last checker ends the game: that is a whole turn.
+            reach.append(p.winner != nil ? dice.count : 1 + p.mostDice())
+        }
+        let best = reach.max() ?? 1
+        var out: [Move] = []
+        for (i, m) in first.enumerated() where reach[i] == best { out.append(m) }
+        if best == 1, let high = out.map(\.die).max() { out = out.filter { $0.die == high } }
+        return out
+    }
+
+    /// The most dice that can still be played from here, whatever the order.
+    private func mostDice() -> Int {
+        var best = 0
+        for m in singleMoves() {
+            var p = self
+            p.apply(m)
+            best = max(best, p.winner != nil ? dice.count : 1 + p.mostDice())
+            if best == dice.count { break }
+        }
+        return best
+    }
+
+    /// Single-checker moves possible with any remaining die, looking no further ahead.
+    private func singleMoves() -> [Move] {
         guard rolled else { return [] }
         var out: [Move] = []
-        for die in Set(dice) {
+        for die in Set(dice).sorted() {
             if bar > 0 {
                 let to = aToMove ? 25 - die : die
                 if count(to) >= -1 { out.append(Move(from: barPoint, to: to, die: die)) }

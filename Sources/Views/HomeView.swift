@@ -171,10 +171,20 @@ struct HomeView: View {
         Button {
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             Task {
+                let to = model.selectedPartner
                 if await model.sendKiss() {
                     kissSent = true
+                    // Their phone has Kiss notifications switched off (a build from before they
+                    // couldn't be): the kiss reaches their app with no banner or sound, so say so.
+                    let muted = to.map { model.kissMuted($0.id) } ?? false
+                    let note = "\(to?.displayName ?? "Your partner") has Kiss notifications switched off."
+                    if muted { heartNote = note }
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
                     kissSent = false
+                    if muted {
+                        try? await Task.sleep(nanoseconds: 2_800_000_000)
+                        if heartNote == note { heartNote = nil }
+                    }
                 } else {
                     heartNote = model.statusLine
                     try? await Task.sleep(nanoseconds: 3_000_000_000)

@@ -8,6 +8,8 @@ struct BackgammonView: View {
     @EnvironmentObject var together: TogetherStore
     @State private var selected: Int?
     @State private var confirmNew = false
+    /// What this player just rolled when nothing could be played, shown for a few seconds.
+    @State private var passedRoll: String?
 
     private var bondID: String? { model.selectedPartnerID }
     private var game: ChessGame? { together.space(bondID).backgammon }
@@ -19,7 +21,7 @@ struct BackgammonView: View {
         let moves = myTurn ? pos.legalMoves() : []
         let targets = Set(moves.filter { $0.from == selected }.map(\.to))
         VStack(spacing: 12) {
-            Text(status(pos, myTurn: myTurn)).font(Theme.font(17, .heavy)).foregroundStyle(Theme.title)
+            Text(passedRoll ?? status(pos, myTurn: myTurn)).font(Theme.font(17, .heavy)).foregroundStyle(Theme.title)
                 .padding(.horizontal, 16).padding(.vertical, 8).glass(Capsule())
 
             GeometryReader { geo in
@@ -141,14 +143,19 @@ struct BackgammonView: View {
     private func roll() {
         let a = Int.random(in: 1...6), b = Int.random(in: 1...6)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        together.edit(bondID) { s in
+        // Nothing playable with this roll: the turn passes straight away. The dice are gone from
+        // the screen at once, so the partner is told what was rolled and so is this player.
+        let stuck = BackgammonPosition.from(moves: (game?.moves ?? []) + ["r:\(a),\(b)"]).legalMoves().isEmpty
+        together.edit(bondID, note: stuck ? "rolled \(a) and \(b) at backgammon with no move 🎲 — your roll" : nil) { s in
             if s.backgammon == nil { s.backgammon = ChessGame() }
             s.backgammon?.moves.append("r:\(a),\(b)")
-            // Nothing playable with this roll: the turn passes straight away.
-            var p = BackgammonPosition.from(moves: s.backgammon?.moves ?? [])
-            if p.legalMoves().isEmpty { s.backgammon?.moves.append("e"); p.endTurn() }
+            if stuck { s.backgammon?.moves.append("e") }
             s.backgammon?.edited = Date()
         }
+        guard stuck else { return }
+        let text = "\(a) and \(b): no move, turn passed"
+        passedRoll = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if passedRoll == text { passedRoll = nil } }
     }
 
     private func move(to point: Int, pos: BackgammonPosition) {

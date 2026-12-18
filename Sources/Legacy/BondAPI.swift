@@ -234,6 +234,22 @@ extension BondBackend {
         return m
     }
 
+    /// The server keeps no emoji for a meaning (none is sent, none comes back), so the one
+    /// chosen here is remembered on this phone only, by the meaning's server id, and put back
+    /// onto the meanings each sync brings.
+    private static let meaningEmojiKey = "LegacyMeaningEmoji"
+
+    static func meaningEmojis() -> [String: String] {
+        (UserDefaults.standard.dictionary(forKey: meaningEmojiKey) as? [String: String]) ?? [:]
+    }
+
+    /// Remembers the emoji for the meaning with this server id; an empty one forgets it.
+    static func setMeaningEmoji(_ emoji: String, for serverID: String) {
+        var all = meaningEmojis()
+        if emoji.isEmpty { all.removeValue(forKey: serverID) } else { all[serverID] = emoji }
+        UserDefaults.standard.set(all, forKey: meaningEmojiKey)
+    }
+
     // MARK: - User / presence
 
     /// `PUT bond/api/v3/user/status {online}` → `{partners: [{bondId, online}]}`.

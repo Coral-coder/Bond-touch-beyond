@@ -31,14 +31,13 @@ struct SettingsView: View {
                 VStack(spacing: 12) {
                     ThemePickerCard().id("themeCard")
                     LayoutPickerCard()
-                    DisplaySizeCard()
+                    DisplaySizeCard().id("displaySizeCard")
                     FeaturesCard()
                     row("My profile", "") { MyProfileView() }
                     row("Notifications", "") { NotificationSettingsView() }
                     row("My Bond Touch Bracelet", "") { BraceletSettingsView() }
                     row("Bracelet firmware (recovery)", "") { FirmwareSettingsView() }
                     row("Bond Heart", "") { BondHeartView() }
-                    row("totwoo jewellery", "") { TotwooView() }
                     row("What's new", "") { WhatsNewView() }
                     row("Tutorials", "") { HelpView() }
                     FeatureTourRow()
@@ -88,10 +87,20 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
         }
         .onAppear {
-            guard UserDefaults.standard.bool(forKey: ThemePickerCard.returnKey) else { return }
-            UserDefaults.standard.set(false, forKey: ThemePickerCard.returnKey)
+            // A theme or display size change rebuilt the screen: come back to the card it was
+            // made on.
+            var back: String?
+            if UserDefaults.standard.bool(forKey: ThemePickerCard.returnKey) {
+                UserDefaults.standard.set(false, forKey: ThemePickerCard.returnKey)
+                back = "themeCard"
+            }
+            if UserDefaults.standard.bool(forKey: DisplaySizeCard.returnKey) {
+                UserDefaults.standard.set(false, forKey: DisplaySizeCard.returnKey)
+                back = "displaySizeCard"
+            }
+            guard let card = back else { return }
             // Once the rebuilt screen has laid out.
-            DispatchQueue.main.async { proxy.scrollTo("themeCard", anchor: .top) }
+            DispatchQueue.main.async { proxy.scrollTo(card, anchor: .top) }
         }
         }
         .navigationDestination(isPresented: $openBracelet) {
@@ -170,6 +179,8 @@ private struct BraceletSettingsContent: View {
     @AppStorage("BondVibrationBalance") private var balance = 2
     @State private var color: Color = .pink
     @State private var previewEnd: Task<Void, Never>?
+    /// A colour was picked and partners haven't been sent it yet.
+    @State private var colorUnsent = false
 
     /// The original's four steps.
     private struct Preset: Identifiable { let name: String; let level: Int; var id: Int { level } }
@@ -214,7 +225,15 @@ private struct BraceletSettingsContent: View {
         }
         .navigationTitle("My Bond Touch Bracelet")
         .onAppear { color = Color(rgbInt: store.profile.colorRGB) }
-        .onDisappear { previewEnd?.cancel(); bracelet.endColorPreview() }
+        .onDisappear {
+            previewEnd?.cancel(); bracelet.endColorPreview()
+            // Leaving within the 2 s: send the new colour now, so it isn't lost.
+            if colorUnsent {
+                colorUnsent = false
+                let app = model
+                Task { await app.publishProfile() }
+            }
+        }
     }
 
     // MARK: Device
@@ -390,12 +409,14 @@ private struct BraceletSettingsContent: View {
             store.profile.colorRGB = rgb
             bracelet.setUserColor(rgb)
             bracelet.previewColor(rgb)
+            colorUnsent = true
             // The preview goes out 2 s after the last change.
             previewEnd?.cancel()
             previewEnd = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled else { return }
                 bracelet.endColorPreview()
+                colorUnsent = false
                 await model.publishProfile()
             }
         }
@@ -450,7 +471,7 @@ private struct HelpView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Pairing").font(.headline).foregroundStyle(Theme.title)
-                Text("Open My Bond Touch Bracelet and tap Connect with the bracelet awake and nearby. The app pairs with BOND, Bond More, BOND 4 and BOND MINI bracelets.")
+                Text("Open My Bond Touch Bracelet and tap Reconnect with the bracelet awake and nearby. The app pairs with BOND, Bond More, BOND 4 and BOND MINI bracelets.")
                     .foregroundStyle(Theme.subtitle)
                 Text("Sending a touch").font(.headline).foregroundStyle(Theme.title)
                 Text("Tap the rhythm on your bracelet, or send a saved Touch Language meaning. Your partner feels it on theirs.")
@@ -894,6 +915,10 @@ private struct NeonStyleCard: View {
 
 /// Settings → Display size: how big text and icons are across the app.
 struct DisplaySizeCard: View {
+    /// As for the theme card: a size change rebuilds every screen, which would put Settings
+    /// back at the top; this marks that it should come back to this card instead.
+    static let returnKey = "settingsReturnToDisplaySize"
+
     @AppStorage("displayScale") private var displayScale = 0.92
     private static let sizes: [(String, Double)] = [("Smaller", 0.86), ("Small", 0.92), ("Standard", 1.0)]
 
@@ -901,7 +926,11 @@ struct DisplaySizeCard: View {
         GlassCard(padding: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Display size").foregroundStyle(Theme.title)
-                Picker("Display size", selection: $displayScale) {
+                Picker("Display size", selection: Binding(get: { displayScale }, set: { new in
+                    guard new != displayScale else { return }
+                    UserDefaults.standard.set(true, forKey: Self.returnKey)
+                    displayScale = new
+                })) {
                     ForEach(Self.sizes, id: \.1) { Text($0.0).tag($0.1) }
                 }
                 .pickerStyle(.segmented)

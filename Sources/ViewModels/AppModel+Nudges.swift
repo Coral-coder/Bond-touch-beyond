@@ -95,6 +95,13 @@ extension AppModel {
         log.bestStreak = max(log.bestStreak, log.streak())
         contactLogs[bondID] = log
         ContactLogStore.save(contactLogs)
+        // Pull back nudges already sitting in Notification Centre that this makes untrue: the
+        // streak reminder once today counts, "it's been a while" once this is the latest time
+        // you reached out. (Ones still waiting to fire are rebuilt below.)
+        var untrue: [String] = []
+        if log.inTouchToday { untrue += ["nudge-streak-\(bondID)", "nudge-streak-next-\(bondID)"] }
+        if mine, log.lastSent == date { untrue.append("nudge-while-\(bondID)") }
+        if !untrue.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: untrue) }
         scheduleNudgesSoon()
     }
 
@@ -121,18 +128,27 @@ extension AppModel {
         guard !Self.isDemo else { return }
         let center = UNUserNotificationCenter.current()
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("nudge-") }
-        center.removePendingNotificationRequests(withIdentifiers: old)
 
         let now = Date()
         let cal = Calendar.current
+        // A partner still on the original app can't get a kiss: their nudge has no Kiss back.
+        let originalIDs = Set(partners.filter { $0.bond.legacy }.map(\.id))
         var requests: [UNNotificationRequest] = []
+        // Still wanted and due within the minute: too close to set again, so the one already
+        // waiting is left alone (removing it here meant it never fired while the app was running).
+        var dueNow: Set<String> = []
         func add(_ id: String, _ bondID: String?, at fire: Date, title: String, body: String) {
-            guard fire > now.addingTimeInterval(60) else { return }
+            guard fire > now else { return }
+            guard fire > now.addingTimeInterval(60) else { dueNow.insert(id); return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
             content.sound = .default
-            content.categoryIdentifier = TouchNotification.partnerCategory
+            if let bondID, originalIDs.contains(bondID) {
+                content.categoryIdentifier = TouchNotification.originalPartnerCategory
+            } else {
+                content.categoryIdentifier = TouchNotification.partnerCategory
+            }
             content.threadIdentifier = "nudges"
             if let bondID { content.userInfo = [TouchNotification.Key.bond: bondID] }
             let c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
@@ -149,10 +165,17 @@ extension AppModel {
             if NotificationKind.nudgeWhile.isOn, interval > 0 {
                 let step = TimeInterval(interval) * 86_400
                 var fire = (log.lastSent ?? now).addingTimeInterval(step)
-                while fire < now { fire += step }
+                // Whole days gone by first (the window never moves a time by a day), then by
+                // when it will really fire: one moved to the next morning is still to come the
+                // night before, and skipping it there meant it never fired.
+                while fire.addingTimeInterval(86_400) < now { fire += step }
+                while Self.inWindow(fire) < now { fire += step }
+                let fireAt = Self.inWindow(fire)
                 let days = Int((fire.timeIntervalSince(log.lastSent ?? now) / 86_400).rounded())
-                let streak = log.streak()
-                add("nudge-while-\(p.id)", p.id, at: Self.inWindow(fire),
+                // The words are for the moment it fires, not for today: the streak as it will
+                // stand then (none if the day before has no contact by then).
+                let streak = log.streak(now: fireAt)
+                add("nudge-while-\(p.id)", p.id, at: fireAt,
                     title: "Thinking of \(name)? 💞",
                     body: streak >= 2 ? "You two are on a \(streak)-day streak. Send a touch or a kiss?"
                                       : "It's been \(days) day\(days == 1 ? "" : "s") since you reached out. Send a touch or a kiss?")
@@ -188,6 +211,19 @@ extension AppModel {
                let fire = cal.date(bySettingHour: 20, minute: 0, second: 0, of: now) {
                 add("nudge-streak-\(p.id)", p.id, at: fire,
                     title: "🔥 \(streak) days with \(name)", body: "One touch today keeps it going.")
+                // Set yesterday for today, the same reminder waits under tomorrow's name.
+                if dueNow.contains("nudge-streak-\(p.id)") { dueNow.insert("nudge-streak-next-\(p.id)") }
+            }
+            // Already in touch today: tomorrow's reminder is set now as well, so it's there even
+            // if the app doesn't run tomorrow. The next pass replaces it (or drops it).
+            if NotificationKind.nudgeStreak.isOn, log.inTouchToday,
+               let tomorrow = cal.date(byAdding: .day, value: 1, to: now),
+               let fire = cal.date(bySettingHour: 20, minute: 0, second: 0, of: tomorrow) {
+                let streakThen = log.streak(now: fire)
+                if streakThen >= 2 {
+                    add("nudge-streak-next-\(p.id)", p.id, at: fire,
+                        title: "🔥 \(streakThen) days with \(name)", body: "One touch today keeps it going.")
+                }
             }
         }
 
@@ -199,6 +235,7 @@ extension AppModel {
             }
         }
 
+        center.removePendingNotificationRequests(withIdentifiers: old.filter { !dueNow.contains($0) })
         for r in requests { try? await center.add(r) }
     }
 

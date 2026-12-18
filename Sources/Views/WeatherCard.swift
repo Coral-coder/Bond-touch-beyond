@@ -159,11 +159,17 @@ enum HomeCard: String, CaseIterable, Identifiable {
 
     static let key = "classicCards"
     static let defaultOrder: [HomeCard] = [.pair, .weather, .send, .meanings, .feed]
+    /// Stored when every card has been removed. Nothing stored means the cards were never
+    /// arranged and shows the defaults, so "no cards" needs a mark of its own to stay that way.
+    static let noCards = "none"
 
     static func decode(_ raw: String) -> [HomeCard] {
-        raw.isEmpty ? defaultOrder : raw.split(separator: ",").compactMap { HomeCard(rawValue: String($0)) }
+        if raw == noCards { return [] }
+        return raw.isEmpty ? defaultOrder : raw.split(separator: ",").compactMap { HomeCard(rawValue: String($0)) }
     }
-    static func encode(_ cards: [HomeCard]) -> String { cards.map(\.rawValue).joined(separator: ",") }
+    static func encode(_ cards: [HomeCard]) -> String {
+        cards.isEmpty ? noCards : cards.map(\.rawValue).joined(separator: ",")
+    }
 }
 
 /// Arrange the Classic home: drag to reorder, remove, and add cards back.

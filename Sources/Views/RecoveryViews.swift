@@ -54,11 +54,8 @@ struct RecoveryBanner: View {
                     HStack(spacing: 10) {
                         Button("Try again") {
                             // Still in update mode: flash it again; an update that never got
-                            // that far: start it over.
-                            if let d = model.bracelet.dfuDevice { recovery.recover(d) }
-                            else if recovery.isUpdate, let update = model.bracelet.updateAvailable {
-                                recovery.startUpdate(update)
-                            }
+                            // that far: start it over; not in sight: look for it again.
+                            recovery.tryAgain()
                         }
                         .buttonStyle(AccentButtonStyle(height: 40))
                         Button("Close") { recovery.dismiss() }.buttonStyle(GlassButtonStyle(height: 40))

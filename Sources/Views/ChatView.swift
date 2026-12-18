@@ -13,6 +13,11 @@ struct ChatView: View {
     @State private var pending: PendingPhoto?
     @State private var viewing: ChatMessage?
     @State private var photoNote: String?
+    /// Why a message or photo didn't send, shown in an alert titled by which of the two it was.
+    @State private var sendError: String?
+    @State private var sendErrorTitle = "Message not sent"
+    /// Tells Private Space while a photo is open full screen (see `PhotoViewerOpenKey`).
+    @Environment(\.photoViewerOpen) private var photoViewerOpen
 
     private struct PendingPhoto: Identifiable {
         let id = UUID()
@@ -144,14 +149,29 @@ struct ChatView: View {
         }
         .sheet(item: $pending) { p in
             PhotoSendSheet(image: p.image, partnerName: model.selectedPartner?.displayName ?? "they") { seconds in
-                Task { await model.sendChatImage(p.jpeg, viewSeconds: seconds) }
+                Task {
+                    let started = Date()
+                    let sent = await model.sendChatImage(p.jpeg, viewSeconds: seconds)
+                    guard !sent else { return }
+                    let reason = model.statusLine
+                    // This sheet is still closing if the send failed at once, and an alert
+                    // raised during that never shows: wait until it's gone.
+                    let wait = 0.7 - Date().timeIntervalSince(started)
+                    if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+                    sendErrorTitle = "Photo not sent"
+                    sendError = reason
+                }
             }
             .presentationDetents([.large])
         }
         .fullScreenCover(item: $viewing) { msg in ChatPhotoViewer(message: msg) }
+        .onChange(of: viewing?.id) { photoViewerOpen.wrappedValue = $0 != nil }
         .alert("Photo", isPresented: Binding(get: { photoNote != nil }, set: { if !$0 { photoNote = nil } })) {
             Button("OK", role: .cancel) { photoNote = nil }
         } message: { Text(photoNote ?? "") }
+        .alert(sendErrorTitle, isPresented: Binding(get: { sendError != nil }, set: { if !$0 { sendError = nil } })) {
+            Button("OK", role: .cancel) { sendError = nil }
+        } message: { Text(sendError ?? "") }
         .onAppear { model.sweepChatPhotos() }
         .sheet(isPresented: $showShare) {
             InviteCodeSheet(url: model.pendingInviteURL)
@@ -333,7 +353,16 @@ struct ChatView: View {
                 .background(Capsule().fill(Color.white.opacity(0.08)))
             Button {
                 let text = draft; draft = ""
-                Task { await model.sendChatText(text) }
+                let partner = model.selectedPartnerID
+                Task {
+                    let sent = await model.sendChatText(text)
+                    guard !sent else { return }
+                    // Not sent: say why, and give the words back, unless something new was typed
+                    // or the chat now shows another partner (they were not written to them).
+                    if draft.isEmpty, model.selectedPartnerID == partner { draft = text }
+                    sendErrorTitle = "Message not sent"
+                    sendError = model.statusLine
+                }
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: Theme.s(18), weight: .bold)).foregroundStyle(.white)

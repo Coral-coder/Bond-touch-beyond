@@ -98,8 +98,14 @@ enum ChatArchive {
         return removed
     }
 
+    /// False while the saved chats haven't been read yet: the file is under complete protection,
+    /// so an app started while the iPhone is locked can't open it. Saving then would put a
+    /// near-empty history over the real one, so `save` does nothing until the app has read
+    /// the file and merged it (the app sets this).
+    static var loaded = true
+
     static func save(_ messages: [String: [ChatMessage]]) {
-        guard let data = try? JSONEncoder().encode(messages) else { return }
+        guard loaded, let data = try? JSONEncoder().encode(messages) else { return }
         try? data.write(to: file, options: [.atomic, .completeFileProtection])
     }
 

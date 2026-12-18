@@ -19,7 +19,7 @@ extension WatchTouch {
 
 /// The watch's look at a touch notification: who, the meaning, the touch drawn. When it
 /// opens, the wrist feels the touch itself — its exact rhythm, and a slide's rise and fall.
-/// "Feel it again" plays it once more.
+/// Under it, the phone's reply buttons, then "Feel it again", which plays it once more.
 final class TouchNotificationController: WKUserNotificationHostingController<TouchNotificationView> {
     private var title = ""
     private var touch: WatchTouch?
@@ -36,7 +36,17 @@ final class TouchNotificationController: WKUserNotificationHostingController<Tou
             ComplicationTouch(from: name, pattern: touch.pattern, generation: touch.generation, startRGB: touch.startRGB,
                               endRGB: touch.endRGB, label: touch.label, bpm: touch.bpm, at: touch.sentAt).save()
         }
-        notificationActions = [UNNotificationAction(identifier: "feel-again", title: "Feel it again", options: [.foreground])]
+        // Setting this list replaces the buttons the phone registered for the category, so its
+        // reply buttons are named again here (same ids, titles and options), then Feel it again.
+        // No Kiss back for a partner on the original app (TOUCH_ORIGINAL): a kiss can't reach them.
+        var actions: [UNNotificationAction] = []
+        if notification.request.content.categoryIdentifier != "TOUCH_ORIGINAL" {
+            actions.append(UNNotificationAction(identifier: "kiss-back", title: "💋 Kiss back", options: []))
+        }
+        actions.append(UNNotificationAction(identifier: "touch-back", title: "❤️ Send a touch", options: []))
+        actions.append(UNNotificationAction(identifier: "heartbeat", title: "💓 Send my heartbeat", options: []))
+        actions.append(UNNotificationAction(identifier: "feel-again", title: "Feel it again", options: [.foreground]))
+        notificationActions = actions
     }
 }
 
@@ -138,7 +148,8 @@ struct WatchTouchDrawing: View {
     }
 }
 
-/// Handles "Feel it again" on a touch notification: the watch app opens and plays it.
+/// Handles "Feel it again" on a touch notification: the watch app opens and plays it. The
+/// reply buttons belong to the phone; one that arrives here is passed on to it.
 final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching() {
         UNUserNotificationCenter.current().delegate = self
@@ -153,7 +164,19 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        if let touch = WatchTouch(notification: response.notification.request.content.userInfo) {
+        let info = response.notification.request.content.userInfo
+        // Kiss back, Send a touch and Send my heartbeat are answered by the phone. They don't
+        // open the watch app, so watchOS should hand them straight to the phone; if one comes
+        // here instead, pass it on rather than replaying the touch and dropping the reply.
+        if ["kiss-back", "touch-back", "heartbeat"].contains(response.actionIdentifier) {
+            if let bond = info["tBond"] as? String, !bond.isEmpty {
+                PhoneLink.shared.answerNotification(response.actionIdentifier, bond: bond, then: completionHandler)
+            } else {
+                completionHandler()
+            }
+            return
+        }
+        if let touch = WatchTouch(notification: info) {
             // Give the app a moment to come forward, so the haptics play.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { WatchHaptics.play(touch, again: true) }
         }

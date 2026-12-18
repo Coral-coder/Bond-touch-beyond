@@ -60,6 +60,10 @@ struct VFDFlash: Equatable {
 
 @MainActor
 final class VFDUI: ObservableObject {
+    /// One for the whole run of the app. A new tint or display size rebuilds the root view,
+    /// and the tab, page, scroll and open sheet have to still be here afterwards.
+    static let shared = VFDUI()
+
     @Published var tab: VFDTab = .home
     @Published var stack: [VFDPage] = []
     /// Scroll position of each screen, in rows (nil: the screen's default).
@@ -105,6 +109,44 @@ final class VFDUI: ObservableObject {
         promptText = ""
         prompt = VFDPrompt(title: title, placeholder: placeholder, action: action, done: done)
     }
+
+    /// The root view was rebuilt with a sheet open. The old sheet is still sliding away and
+    /// opening it again at once would collide with that, so it comes back a moment later.
+    func reopenSheet() {
+        guard let wasOpen = sheet else { return }
+        sheet = nil
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            // A slow close: wait until it's really gone (another second and a half at most).
+            var waited = 0
+            while VFDUI.sheetClosing, waited < 15 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                waited += 1
+            }
+            if self.sheet == nil, Theme.style == .vfd { self.sheet = wasOpen }
+        }
+    }
+
+    /// A sheet somewhere in the app is still on its way out.
+    private static var sheetClosing: Bool {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                var shown = window.rootViewController?.presentedViewController
+                while let vc = shown {
+                    if vc.isBeingDismissed { return true }
+                    shown = vc.presentedViewController
+                }
+            }
+        }
+        return false
+    }
+
+    /// Back to a fresh start, for when the app leaves Amber VFD for another theme.
+    func reset() {
+        tab = .home; stack = []; scrolls = [:]
+        sheet = nil; prompt = nil; promptText = ""; flash = nil
+        chatUnlocked = false
+    }
 }
 
 // MARK: - The root
@@ -114,11 +156,14 @@ final class VFDUI: ObservableObject {
 struct VFDRootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: LocalStore
-    @StateObject private var ui = VFDUI()
+    /// Shared, so it outlives this view being rebuilt (see `VFDUI.shared`).
+    @ObservedObject private var ui = VFDUI.shared
     @Environment(\.displayScale) private var displayScale
     @AppStorage(ThemeTints.key) private var themeTints = ""
     @State private var dragStart: Int?
     @State private var dragging = false
+    /// This copy of the view has appeared once, so the sheet is only put back after a rebuild.
+    @State private var appeared = false
 
     private var colors: VFDPalette.Colors { VFDPalette.current(tint: ThemeTints.tint(for: .vfd, in: themeTints)) }
 
@@ -146,8 +191,13 @@ struct VFDRootView: View {
                 if !text.isEmpty { prompt.done(text) }
             }
         }
-        .onAppear { open(model.route) }
+        .onAppear {
+            if !appeared { appeared = true; ui.reopenSheet() }
+            open(model.route)
+        }
         .onChange(of: model.route) { open($0) }
+        // Another theme has taken over: next time, Amber VFD starts from its home screen.
+        .onDisappear { if Theme.style != .vfd { ui.reset() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             ui.chatUnlocked = false
         }
@@ -196,7 +246,10 @@ struct VFDRootView: View {
             ui.select(Feature.us.isOn ? .us : .home)
             if part == "stand" { ui.push(.stand) }
             else if let part { ui.sheet = .part(part) }
-        case .bracelet: ui.select(.settings); ui.sheet = .settings
+        case .bracelet:
+            // Left set: All settings takes it from there and opens the bracelet's screen.
+            ui.select(.settings); ui.sheet = .settings
+            return
         case .map: ui.select(.map)
         }
         model.route = nil

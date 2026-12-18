@@ -17,6 +17,19 @@ final class LocationService: NSObject, ObservableObject {
 
     private let manager = CLLocationManager()
     private(set) var running = false
+    /// When the live updates were last switched on, and whether a fix has come in from them
+    /// since (until then `lastLocation` is one kept from before, or from an earlier session).
+    private var liveSince = Date.distantPast
+    private var live = false
+    /// Where the phone is, while live updates keep that current: nil when they're off or
+    /// haven't reported yet. The first fix after switching on can be one the system had kept
+    /// from earlier, so one taken over a minute before that only counts once half a minute
+    /// has passed with nothing newer (the phone is then still there).
+    var liveLocation: CLLocation? {
+        guard running, live, let last = lastLocation else { return nil }
+        let sinceOn = last.timestamp > liveSince.addingTimeInterval(-60)
+        return (sinceOn || Date().timeIntervalSince(liveSince) > 30) ? last : nil
+    }
     private var background = false
     private var lastRequest = Date.distantPast
     /// Callers of `freshFix()` waiting for the next fix.
@@ -64,6 +77,8 @@ final class LocationService: NSObject, ObservableObject {
     func start() {
         guard !running else { return }
         running = true
+        live = false
+        liveSince = Date()
         manager.requestWhenInUseAuthorization()
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = false
@@ -72,6 +87,7 @@ final class LocationService: NSObject, ObservableObject {
 
     func stop() {
         running = false
+        live = false
         manager.stopUpdatingLocation()
         manager.stopMonitoringSignificantLocationChanges()
         manager.stopMonitoringVisits()
@@ -151,6 +167,7 @@ extension LocationService: CLLocationManagerDelegate {
                 self.speed = nil
             }
             self.lastLocation = location
+            if self.running { self.live = true }
             self.coordinate = location.coordinate
             UserDefaults.standard.set([location.coordinate.latitude, location.coordinate.longitude,
                                        location.timestamp.timeIntervalSince1970], forKey: Self.lastFixKey)

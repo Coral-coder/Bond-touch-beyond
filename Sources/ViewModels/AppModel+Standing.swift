@@ -254,6 +254,36 @@ extension AppModel {
         standEdit(scope, \.standPromises, \.standGroupPromises) { list in syncUpdate(&list, promise.id) { p in p.event = first } }
     }
 
+    /// A renewed promise that was on the calendar: its entry moves with it (new title and day,
+    /// noon for an hour, as when it was added) in every space it went into, or goes when the
+    /// promise no longer has a day. Only the first entry's id is kept on the promise, so the
+    /// others are found as the entries this sharing made: 🤝 (which the calendar itself never
+    /// offers), the same "with", title and start as the promise had, and not another promise's.
+    func moveStandPromiseOnCalendar(_ scope: StandScope, _ old: StandPromise, title: String, due: Date?) {
+        guard let event = old.event else { return }
+        let cal = Calendar.current
+        let oldStart = old.due.map { cal.date(bySettingHour: 12, minute: 0, second: 0, of: $0) ?? $0 }
+        let with = scope.isGroup ? "All of us" : "Us"
+        let others = Set(standPromises(scope).filter { $0.id != old.id }.compactMap(\.event))
+        let start = due.map { cal.date(bySettingHour: 12, minute: 0, second: 0, of: $0) ?? $0 }
+        for b in scope.bondIDs {
+            let ids = syncLive(together.space(b).events).filter { e in
+                e.id == event || (!others.contains(e.id) && e.emoji == "🤝" && e.with == with
+                                  && e.title == old.title && oldStart != nil && e.start == oldStart)
+            }.map(\.id)
+            guard !ids.isEmpty else { continue }
+            together.edit(b) { s in
+                for id in ids {
+                    if let start {
+                        syncUpdate(&s.events, id) { e in e.title = title; e.start = start; e.end = start.addingTimeInterval(3600) }
+                    } else {
+                        syncDelete(&s.events, id)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Groups
 
     /// A partner's profile told us their person id and links.
@@ -335,7 +365,8 @@ extension AppModel {
     /// promise's day, and when a "Not yet" wish can come back. None during a quiet season
     /// or a pause. Rebuilt whenever the spaces change.
     func scheduleStandReminders() {
-        guard !Self.isDemo else { return }
+        // Started with the iPhone locked: built once the saved spaces are read, not from nothing.
+        guard !Self.isDemo, together.filesRead else { return }
         let center = UNUserNotificationCenter.current()
         let cal = Calendar.current
         let now = Date()

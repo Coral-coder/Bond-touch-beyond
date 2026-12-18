@@ -20,8 +20,11 @@ struct MinimalTwoHome: View {
                     Text("Home").font(Theme.font(26, .heavy)).foregroundStyle(Theme.title)
                     Spacer()
                     PartnerBar()
+                    HeartbeatButton(size: 48)
                 }
                 .padding(.top, 8)
+                // Above the cards, so the heartbeat's "couldn't send" note isn't drawn under them.
+                .zIndex(1)
 
                 if let p = model.selectedPartner {
                     partnerCard(p)
@@ -121,8 +124,7 @@ struct MinimalTwoHome: View {
         let space = together.space(p.id)
         var parts: [String] = []
         if let since = space.togetherSince { parts.append("\(TogetherSpace.days(since: since).formatted()) days together") }
-        if Feature.dates.isOn, let next = space.dates.filter({ !$0.deleted }).min(by: { $0.daysUntil() < $1.daysUntil() }),
-           next.daysUntil() <= 60 {
+        if Feature.dates.isOn, let next = space.nextSpecialDate(), next.daysUntil() <= 60 {
             parts.append(next.daysUntil() == 0 ? "\(next.title) today" : "\(next.title) in \(next.daysUntil()) days")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

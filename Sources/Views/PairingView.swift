@@ -8,6 +8,8 @@ struct PairingView: View {
     @State private var inviteEmail = ""
     @State private var inviting = false
     @State private var inviteResult: String?
+    /// "Code copied.", under the invite code (the email invite's result has its own line).
+    @State private var copyResult: String?
     @State private var joinCode = ""
     @State private var joining = false
     @State private var joinError: String?
@@ -26,7 +28,7 @@ struct PairingView: View {
 
             Button {
                 Task {
-                    inviteResult = nil
+                    copyResult = nil
                     let error = await model.createBond()
                     if let error { shareError = error }
                 }
@@ -72,13 +74,13 @@ struct PairingView: View {
                 .buttonStyle(.borderedProminent)
                 Button {
                     UIPasteboard.general.string = code
-                    inviteResult = "Code copied."
+                    copyResult = "Code copied."
                 } label: {
                     Label("Copy code", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
             }
-            if let inviteResult { Text(inviteResult).font(.caption).foregroundStyle(Theme.accent) }
+            if let copyResult { Text(copyResult).font(.caption).foregroundStyle(Theme.accent) }
         }
     }
 
